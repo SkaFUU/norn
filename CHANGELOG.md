@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 — 2026-12-27
+
+- Home Assistant and other players: live video that starts at once, like in Norn. The new address
+  `/api/cameras/<id>/live.mp4` (`?stream=sub` for the small stream) begins at the newest keyframe
+  Norn keeps, where RTSP stays black until the camera's next one. Use it as the stream source of a
+  Generic Camera; a camera's Connect panel shows it. Switch on "Instant start" for the stream.
+
 ## 0.12.3 — 2026-12-21
 
 - Recordings: clips that lasted 0.1 seconds. When a camera's timestamps went wrong (seen on a

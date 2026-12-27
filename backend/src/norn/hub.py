@@ -508,6 +508,7 @@ class Hub:
                     "label": s.label,
                     "name": stream_name(camera.id, sid),
                     "codec": s.codec or (p.codec if p else None),
+                    "mp4": self._instant_capable(camera, s),  # /live.mp4 has it
                     **({"width": p.width, "height": p.height, "fps": p.fps} if p and p.ok else {}),
                 }
             )

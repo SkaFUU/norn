@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import struct
 
-from norn.gop import GopCache, codecs_fit, fragment_info, video_track
+import pytest
+
+from norn import gop
+from norn.gop import GopCache, codecs_fit, decode_time, fragment_info, timescales, video_only, video_track
 
 
 def box(kind: bytes, body: bytes = b"") -> bytes:
@@ -137,3 +140,64 @@ def test_ready_streams_setting(client) -> None:  # type: ignore[no-untyped-def]
     # A form that leaves it out keeps it.
     client.put("/api/cameras/demo", json={"name": "Demo camera", "driver": "demo"})
     assert client.get("/api/cameras/demo").json()["ready_streams"] == ["main", "sub"]
+
+
+def _timed(track: int, key: bool, time: int) -> bytes:
+    return gop.with_time(fragment(track, key), time)
+
+
+def test_video_only() -> None:
+    init = video_only(INIT)
+    assert video_track(init) == 1
+    assert list(timescales(init)) == [1]
+    assert video_only(init) == init
+
+
+async def test_a_player_gets_the_keyframe_and_catches_up(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(gop, "HOLD", 0.02)
+    monkeypatch.setattr(gop, "HOLD_EVERY", 0.01)
+    monkeypatch.setattr(gop, "timescales", lambda init: {1: 90000, 2: 8000})
+    cache = GopCache("ws://unused", "cam", connect=False)
+    cache.codec = 'video/mp4; codecs="avc1.640029,flac"'
+    cache._take(INIT)
+    for i in range(6):  # 40 ms per frame
+        cache._take(_timed(1, i == 0, 900_000 + i * 3600))
+        cache._take(_timed(2, True, 80_000 + i * 320))
+
+    stream = cache.stream()
+    head = await anext(stream)
+    assert head.startswith(video_only(INIT))  # FLAC: no sound
+    assert head.count(b"moof") == gop.LEAD_IN  # a short GOP goes around
+    out = [await anext(stream) for _ in range(2 + 6)]
+    assert [fragment_info(f) for f in out] == [(1, True)] * 3 + [(1, False)] * 5
+    for i in range(6, 9):
+        waiting = asyncio.ensure_future(anext(stream))
+        await asyncio.sleep(0.05)  # it has caught up
+        cache._take(_timed(1, False, 900_000 + i * 3600))
+        cache._take(_timed(2, True, 80_000 + i * 320))
+        out.append(await asyncio.wait_for(waiting, 1))
+    times = [decode_time(f) for f in out]
+    assert times == sorted(set(times))
+    assert times[7] - times[2] <= 5 * (gop.CATCH_UP * 90000 + 1)  # in fast motion
+    assert times[-1] - times[-2] == 3600  # live: the stream's own times again
+
+    cache._take(INIT)  # the camera reconnected
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(anext(stream), 1)
+    assert cache.viewers == 0
+
+
+def test_the_lead_in_has_only_as_much_sound_as_fits() -> None:
+    """More sound than its time holds made FFmpeg stop analysing before it saw a picture."""
+    clock = gop.Retimer(1, {1: 90000, 2: 16000})  # a sound fragment lasts 3000 ticks: 0.19 s
+    head = [fragment(1, True)] + [fragment(2, True)] * 9 + [fragment(1, False)] + [fragment(2, True)] * 9
+    tracks = [fragment_info(f)[0] for f in clock.lead_in(head)]
+    assert tracks.count(1) == gop.LEAD_IN
+    assert tracks.count(2) == 1
+
+
+def test_live_mp4_needs_a_stream_with_keyframes(client) -> None:  # type: ignore[no-untyped-def]
+    assert client.get("/api/cameras/nope/live.mp4").status_code == 404
+    assert client.get("/api/cameras/demo/live.mp4?stream=nope").status_code == 404
+    assert client.get("/api/cameras/demo/live.mp4").status_code == 409  # made by FFmpeg
+    assert not any(s.get("mp4") for s in client.get("/api/cameras/demo").json()["streams"])

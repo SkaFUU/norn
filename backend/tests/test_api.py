@@ -39,7 +39,9 @@ def test_camera_crud_writes_yaml(client: TestClient, settings: Settings) -> None
     body = {"id": "porch", "name": "Porch", "driver": "rtsp", "url": "rtsp://cam/1"}
     response = client.post("/api/cameras", json=body)
     assert response.status_code == 201, response.text
-    assert response.json()["streams"][0] == {"id": "main", "label": "Main", "name": "porch", "codec": None}
+    assert response.json()["streams"][0] == {
+        "id": "main", "label": "Main", "name": "porch", "codec": None, "mp4": True
+    }  # fmt: skip
     hub = client.app.state.hub  # type: ignore[attr-defined]
     assert hub.streams()["porch_low"].startswith("ffmpeg:porch#video=h264")
     assert "url: rtsp://cam/1" in settings.config_path.read_text()

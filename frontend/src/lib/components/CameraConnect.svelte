@@ -20,10 +20,26 @@
 	const slug = $derived(camera.id.replaceAll('-', '_'));
 	const main = $derived(camera.streams.find((s) => !s.transcoded) ?? camera.streams[0]);
 
+	// MP4 starts at once. With sign-in on it needs a token in a header, which Home Assistant's
+	// Generic Camera can't send; then RTSP is the one to use.
+	const mp4 = (stream: string) => `${api}/live.mp4?stream=${stream}`;
+	const signIn = $derived(!!store.auth?.enabled);
+	const source = $derived(
+		main?.mp4 && !signIn
+			? mp4(main.id)
+			: rtsp?.shared && main
+				? `rtsp://${host}:${rtsp.port}/${main.name}`
+				: null
+	);
+	const instant = $derived(camera.stream_options?.find((o) => o.id === main?.id)?.ready);
+
 	const watch = $derived([
+		...camera.streams
+			.filter((s) => s.mp4)
+			.map((s) => ({ label: `Video, ${s.label} (MP4, starts at once)`, value: mp4(s.id) })),
 		...(rtsp?.shared
 			? camera.streams.map((s) => ({
-					label: `Video, ${s.label}${s.transcoded ? ' (made by Norn)' : ''}`,
+					label: `Video, ${s.label} (RTSP${s.transcoded ? ', made by Norn' : ''})`,
 					value: `rtsp://${host}:${rtsp.port}/${s.name}`
 				}))
 			: []),
@@ -145,9 +161,8 @@
 <h3 class="mt-4 eyebrow">Watch</h3>
 {#if rtsp && !rtsp.shared}
 	<p class="my-2 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
-		The video (RTSP) is only for Norn now. To share it on your network, start Norn with
+		RTSP is only for Norn now. To share it on your network too, start Norn with
 		<code class="font-mono text-text">NORN_RTSP_SHARE=1</code>; its addresses then show here.
-		Without it, the pictures below work too.
 	</p>
 {/if}
 <div class="divide-y divide-line">
@@ -163,10 +178,11 @@
 <ol class="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
 	<li>
 		Settings → Devices & services → Add integration → <b>Generic Camera</b>. Still image URL:
-		<code class="font-mono text-xs break-all">{api}/still.jpg</code>{#if rtsp?.shared && main};
-			stream source:
-			<code class="font-mono text-xs break-all">rtsp://{host}:{rtsp.port}/{main.name}</code>{:else};
-			or <b>MJPEG IP Camera</b> with
+		<code class="font-mono text-xs break-all">{api}/still.jpg</code>{#if source}; stream source:
+			<code class="font-mono text-xs break-all">{source}</code
+			>{#if main?.mp4 && !signIn && !instant}
+				(switch on <b>Instant start</b> for {main.label} in the camera's settings, or the first picture
+				waits for the camera's next keyframe){/if}{:else}; or <b>MJPEG IP Camera</b> with
 			<code class="font-mono text-xs break-all">{api}/stills?every=1</code>{/if}.
 	</li>
 	<li>

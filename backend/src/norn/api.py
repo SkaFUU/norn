@@ -57,6 +57,8 @@ from .settings import Settings
 
 log = logging.getLogger("norn.api")
 
+LIVE_WAIT = 15.0  # seconds live.mp4 waits for the first keyframe of a stream not kept ready
+
 
 class CameraBody(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -393,6 +395,29 @@ def create_app(settings: Settings, hub: Hub | None = None) -> FastAPI:
             parts(),
             media_type="multipart/x-mixed-replace; boundary=frame",
             headers={"Cache-Control": "no-store"},
+        )
+
+    @api.get("/cameras/{camera_id}/live.mp4")
+    async def live(camera_id: str, stream: str = "main") -> StreamingResponse:
+        """The live video as an endless fragmented MP4 for other players (FFmpeg, VLC, Home
+        Assistant's Generic Camera). It starts at the newest keyframe Norn keeps, so a player
+        shows a picture at once; RTSP starts at the camera's next one."""
+        driver_of(camera_id)
+        if stream not in hub.stream_ids(camera_id):
+            raise HTTPException(404, f"no stream {stream!r}")
+        cache = hub.gop(camera_id, stream)
+        if cache is None:  # MJPEG, or made by FFmpeg
+            raise HTTPException(409, "this stream has no keyframes kept; use its RTSP address")
+        deadline = time.monotonic() + LIVE_WAIT
+        while not cache.ready:  # started just now: go2rtc may still be connecting to the camera
+            if time.monotonic() > deadline:
+                raise HTTPException(503, "no video from the camera right now")
+            await asyncio.sleep(0.05)
+        return StreamingResponse(
+            cache.stream(),
+            media_type="video/mp4",
+            # The second one is for nginx: it would hold back the video to fill its buffers.
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @api.post("/cameras/{camera_id}/streams/probe")

@@ -21,6 +21,8 @@ export interface StreamInfo {
 	codec: string | null;
 	/** Made by Norn for weak connections (FFmpeg runs only while someone watches). */
 	transcoded?: boolean;
+	/** /live.mp4 has it: video for other players that starts at the newest keyframe. */
+	mp4?: boolean;
 	width?: number | null;
 	height?: number | null;
 	fps?: number | null;
