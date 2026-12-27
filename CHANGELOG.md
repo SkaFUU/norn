@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 — 2026-12-27
+
+- Recordings play with Norn's own controls, and at double speed. Choose another speed (0.5× to 8×) in
+  the player; the browser remembers it. The boxes around what Norn's AI found stay in
+  fullscreen too. Keys while the player has the focus: space, ← and → (5 seconds), f (fullscreen).
+- MJPEG cameras start faster: the low stream Norn makes of them begins in about a second instead of
+  four or more (FFmpeg no longer measures the frame rate first). It also has an address for Home
+  Assistant now: `/api/cameras/<id>/live.mp4?stream=low`; the camera's Connect panel shows it.
+- Fixed: an MJPEG camera added while Norn runs got no low stream until a restart (go2rtc refused it).
+
 ## 0.13.0 — 2026-12-27
 
 - Home Assistant and other players: live video that starts at once, like in Norn. The new address

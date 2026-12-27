@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, urls, type ClipObjects, type Recording } from '../api';
+	import ClipPlayer from './ClipPlayer.svelte';
 	import ObjectBoxes from './ObjectBoxes.svelte';
 	import PictureTimeline from './PictureTimeline.svelte';
 	import { startOf } from '../timeline';
@@ -126,7 +127,7 @@
 		go((to === 'before' ? before : after) ?? undefined);
 	}
 
-	// The arrow keys step too (not while the video player has the keys: it seeks with them).
+	// The arrow keys step too (the video player keeps them while it has the focus: it seeks).
 	function keydown(e: KeyboardEvent) {
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
 		if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -140,7 +141,6 @@
 	let seen = $state<ClipObjects>([]);
 	let showBoxes = $state(true);
 	let time = $state(0);
-	let size = $state<[number, number]>([16, 9]);
 	$effect(() => {
 		const r = recording;
 		seen = [];
@@ -163,13 +163,6 @@
 		const gap = seen.length > 1 ? (seen[seen.length - 1].at - seen[0].at) / (seen.length - 1) : 0;
 		const last = seen.findLast((s) => s.at <= time);
 		return last && time - last.at < Math.max(2 * gap, 8) ? last.objects : [];
-	});
-	// Where the picture is in the 16:9 player: the boxes are fractions of the picture.
-	const frame = $derived.by(() => {
-		const ratio = size[0] / size[1] / (16 / 9);
-		return ratio >= 1
-			? `left:0;width:100%;top:${(100 - 100 / ratio) / 2}%;height:${100 / ratio}%`
-			: `top:0;height:100%;left:${(100 - 100 * ratio) / 2}%;width:${100 * ratio}%`;
 	});
 
 	async function remove() {
@@ -279,29 +272,15 @@
 				</p>
 			</div>
 		{:else}
-			<div class="relative aspect-video w-full bg-black">
-				<!-- svelte-ignore a11y_media_has_caption -->
-				<video
-					src={urls.recording(recording)}
-					controls
-					autoplay
-					playsinline
-					onloadedmetadata={(e) => {
-						const v = e.currentTarget;
-						if (v.videoWidth && v.videoHeight) size = [v.videoWidth, v.videoHeight];
-						seek(v);
-					}}
-					ontimeupdate={(e) => (time = e.currentTarget.currentTime)}
-					onseeked={(e) => (time = e.currentTarget.currentTime)}
-					onended={playOn}
-					class="absolute inset-0 h-full w-full"
-				></video>
-				{#if showBoxes && boxes.length}
-					<div class="pointer-events-none absolute" style={frame}>
-						<ObjectBoxes objects={boxes} />
-					</div>
-				{/if}
-			</div>
+			<ClipPlayer
+				src={urls.recording(recording)}
+				length={recording.duration}
+				bind:time
+				onmetadata={seek}
+				onended={playOn}
+			>
+				{#if showBoxes && boxes.length}<ObjectBoxes objects={boxes} />{/if}
+			</ClipPlayer>
 		{/if}
 		<div class="flex flex-wrap items-center justify-end gap-2 px-5 py-3">
 			{#if confirming}
