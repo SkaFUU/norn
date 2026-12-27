@@ -74,10 +74,13 @@ image or the PyPI package `norn-hub`. The name may change later.
     (one marked change in the vendored `video-rtc.js`). WebRTC still goes to go2rtc. The
     hub keeps `ready_streams` cached all the time (default: the tile stream), others while
     watched and `GOP_LINGER` after; stills come from the newest keyframe too. Not for MJPEG
-    or streams FFmpeg makes. `/cameras/<id>/live.mp4` (`GopCache.stream`) gives the same to other
-    players, above all Home Assistant (FFmpeg with `nobuffer`, then go2rtc, then WebRTC). Its
-    lead-in, repeated keyframe and new timestamps each fix a black start seen there: see the
-    docstrings before changing them.
+    or streams FFmpeg makes, except the `low` stream: made only while watched (and `LOW_LINGER`
+    after), it starts in half a second for MJPEG thanks to `quick` in go2rtc.py's
+    `TEMPLATES` (sources can't have spaces: go2rtc's API refuses them).
+    `/cameras/<id>/live.mp4` (`GopCache.stream`) gives the same to other players, above all
+    Home Assistant (FFmpeg with `nobuffer`, then go2rtc, then WebRTC). Its lead-in, repeated
+    keyframe and new timestamps each fix a black start seen there: see the docstrings before
+    changing them.
   - `stills.py`: one FFmpeg per camera and mode reads go2rtc's sub-stream and emits stills
     (JPEG, gray for motion, the detector's input) to subscribers; `-skip_frame nokey` in
     keyframe mode. It stops `IDLE_AFTER` seconds after the last subscriber. `detect.py`: the

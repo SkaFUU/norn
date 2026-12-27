@@ -26,6 +26,15 @@ from .settings import Settings
 
 log = logging.getLogger("norn.go2rtc")
 
+# FFmpeg options for the sources, by name (`#input=quick`, `#raw=low`): go2rtc's API refuses a source
+# with spaces, so options written into one only work for streams it starts with.
+TEMPLATES = {
+    # go2rtc's own RTSP input, but for MJPEG: without measuring the frame rate, which takes 4 seconds.
+    "quick": "-fflags nobuffer -flags low_delay -fpsprobesize 0 -timeout 5000000 -rtsp_flags prefer_tcp"
+    " -i {input}",
+    "low": "-r 12 -g 24 -b:v 350k -maxrate 400k -bufsize 800k -preset superfast",
+}
+
 Streams = dict[str, str]  # go2rtc stream name -> source
 
 
@@ -57,7 +66,7 @@ class Go2rtc:
             "api": {"listen": api_host},
             "rtsp": {"listen": rtsp_host},
             "webrtc": {"listen": f":{self.settings.webrtc_port}"},
-            "ffmpeg": {"bin": self.settings.ffmpeg_bin},
+            "ffmpeg": {"bin": self.settings.ffmpeg_bin, **TEMPLATES},
             "log": {"format": "text", "level": "info"},
             "streams": dict(streams),
         }

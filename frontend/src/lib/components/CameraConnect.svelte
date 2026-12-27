@@ -18,7 +18,13 @@
 	const buttons = $derived(controls.filter((c) => c.kind === 'button'));
 	const kinds = $derived(camera.events?.kinds ?? []);
 	const slug = $derived(camera.id.replaceAll('-', '_'));
-	const main = $derived(camera.streams.find((s) => !s.transcoded) ?? camera.streams[0]);
+	// The stream to offer Home Assistant: the best that starts at once (of an MJPEG camera the low
+	// one Norn makes).
+	const main = $derived(
+		camera.streams.find((s) => s.mp4 && !s.transcoded) ??
+			camera.streams.find((s) => s.mp4) ??
+			camera.streams[0]
+	);
 
 	// MP4 starts at once. With sign-in on it needs a token in a header, which Home Assistant's
 	// Generic Camera can't send; then RTSP is the one to use.
@@ -36,7 +42,10 @@
 	const watch = $derived([
 		...camera.streams
 			.filter((s) => s.mp4)
-			.map((s) => ({ label: `Video, ${s.label} (MP4, starts at once)`, value: mp4(s.id) })),
+			.map((s) => ({
+				label: `Video, ${s.label} (MP4, starts at once${s.transcoded ? ', made by Norn' : ''})`,
+				value: mp4(s.id)
+			})),
 		...(rtsp?.shared
 			? camera.streams.map((s) => ({
 					label: `Video, ${s.label} (RTSP${s.transcoded ? ', made by Norn' : ''})`,
@@ -180,7 +189,7 @@
 		Settings → Devices & services → Add integration → <b>Generic Camera</b>. Still image URL:
 		<code class="font-mono text-xs break-all">{api}/still.jpg</code>{#if source}; stream source:
 			<code class="font-mono text-xs break-all">{source}</code
-			>{#if main?.mp4 && !signIn && !instant}
+			>{#if main?.mp4 && !main.transcoded && !signIn && !instant}
 				(switch on <b>Instant start</b> for {main.label} in the camera's settings, or the first picture
 				waits for the camera's next keyframe){/if}{:else}; or <b>MJPEG IP Camera</b> with
 			<code class="font-mono text-xs break-all">{api}/stills?every=1</code>{/if}.

@@ -252,7 +252,8 @@ Anyone who can publish to the broker controls the cameras: give it passwords.
 still `http://<norn>:8000/api/cameras/<camera id>/still.jpg`. It starts at the newest keyframe Norn
 keeps, so it doesn't stay black until the camera's next one. Norn keeps one all the time for the
 streams with **Instant start** (in the camera's settings; by default only the small one). Without
-sound for cameras that send G.711. For MJPEG cameras, or with sign-in on (Home Assistant can't send
+sound for cameras that send G.711. Of an MJPEG camera take `?stream=low`, which Norn makes
+while someone watches; it starts in about a second. With sign-in on (Home Assistant can't send
 Norn a token), use RTSP: start Norn with `NORN_RTSP_SHARE=1`, and the source is
 `rtsp://<norn>:8554/<camera id>` (`<camera id>_sub`). Or an **MJPEG IP Camera** with
 `http://<norn>:8000/api/cameras/<camera id>/stills`. A camera's **Connect** panel has these

@@ -229,7 +229,7 @@ def test_go2rtc_config_is_block_yaml(settings: Settings) -> None:
     go2rtc = Go2rtc(settings, EventBus())
     go2rtc.write_config({"door": "rtsp://u:p%23w@cam/1"})
     text = go2rtc.config_path.read_text()
-    assert "{" not in text  # go2rtc's own editor can't handle flow style
+    assert "{" not in text.replace("{input}", "")  # go2rtc's own editor can't handle flow style
     assert "door: rtsp://u:p%23w@cam/1" in text
 
 

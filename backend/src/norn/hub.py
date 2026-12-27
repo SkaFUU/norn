@@ -66,10 +66,8 @@ DEVICE_INTERVAL = 300  # seconds between two reads of each camera's state
 # The transcoded stream for weak connections: small H.264 at a low, capped bitrate.
 LOW = "low"
 GOP_LINGER = 300.0  # seconds a GOP cache of a stream watched on demand stays after its last viewer
-LOW_SOURCE = (
-    "ffmpeg:{base}#video=h264#width=480"
-    "#raw=-r 12 -g 24 -b:v 350k -maxrate 400k -bufsize 800k -preset superfast"
-)
+LOW_LINGER = 30.0  # the same for the low stream: FFmpeg encodes it meanwhile
+LOW_SOURCE = "ffmpeg:{base}#video=h264#width=480"
 HOLD_INTERVAL = 5  # seconds between two extensions of a clip while a detection lasts
 OBJECTS_HEARTBEAT = 10  # seconds: unchanged boxes on the camera page are sent again this often
 NORN_LOOK_GRACE = 10  # seconds Norn's AI has to look at a camera's alarm before its word counts
@@ -298,11 +296,8 @@ class Hub:
         for weak connections; go2rtc runs its FFmpeg only while someone watches it."""
         found = {}
         for cid, cam in self.cameras.items():
-            own = self.go2rtc_streams(cam)
-            for sid, s in own:
+            for sid, s in self._live_streams(cam):
                 found[stream_name(cid, sid)] = s.source
-            if own and self.needs_low(cam):
-                found[stream_name(cid, LOW)] = LOW_SOURCE.format(base=stream_name(cid, own[-1][0]))
         return found
 
     def transcoded(self) -> set[str]:
@@ -515,7 +510,7 @@ class Hub:
         if self.needs_low(camera):
             found.append(
                 {"id": LOW, "label": "Low", "name": stream_name(camera.id, LOW), "codec": "h264",
-                 "transcoded": True}
+                 "transcoded": True, "mp4": True}
             )  # fmt: skip
         return found
 
@@ -1135,7 +1130,10 @@ class Hub:
     # Instant live video
 
     def _instant_capable(self, camera: Camera, s: Stream) -> bool:
-        """Not MJPEG (MSE can't play it), not made by FFmpeg (it would encode all the time)."""
+        """Not MJPEG (MSE can't play it), not made by FFmpeg (it would encode all the time),
+        but for the low stream: it's small, and only made while watched."""
+        if s.id == LOW and self.needs_low(camera):
+            return True
         p = (camera.probe or {}).get(s.id)
         return (s.codec or (p.codec if p else None)) != "mjpeg" and not s.source.startswith("ffmpeg:")
 
@@ -1147,12 +1145,26 @@ class Hub:
         tile = ids.get("sub") or ids.get("main")
         return {tile.id} if tile else set()
 
+    def _live_streams(self, camera: Camera) -> list[tuple[str, Stream]]:
+        """The camera's go2rtc streams and the low one Norn makes."""
+        own = self.go2rtc_streams(camera)
+        if own and self.needs_low(camera):
+            sid, s = own[-1]
+            probe = (camera.probe or {}).get(s.id)
+            source = LOW_SOURCE.format(base=stream_name(camera.id, sid))
+            if self.settings.go2rtc_mode != "external":  # that one lacks Norn's FFmpeg templates
+                source += "#raw=low"
+                if "mjpeg" in (s.codec, probe.codec if probe else None):
+                    source += "#input=quick"
+            return [*own, (LOW, Stream(id=LOW, label="Low", source=source, codec="h264"))]
+        return own
+
     def _gop_streams(self) -> dict[str, tuple[Stream, bool]]:
         """go2rtc name -> (stream, kept ready) of each stream a cache may serve."""
         found = {}
         for camera in self.cameras.values():
             ready = self.ready_streams(camera)
-            for sid, s in self.go2rtc_streams(camera):
+            for sid, s in self._live_streams(camera):
                 if self._instant_capable(camera, s):
                     found[stream_name(camera.id, sid)] = (s, s.id in ready)
         return found
@@ -1166,7 +1178,7 @@ class Hub:
         camera = self.cameras.get(camera_id)
         if camera is None or not self.go2rtc.enabled:
             return None
-        s = dict(self.go2rtc_streams(camera)).get(stream_id)
+        s = dict(self._live_streams(camera)).get(stream_id)
         if s is None or not self._instant_capable(camera, s):
             return None
         name = stream_name(camera_id, stream_id)
@@ -1182,7 +1194,8 @@ class Hub:
                 wanted, now = self._gop_streams(), time.monotonic()
                 for name, cache in list(self.gops.items()):
                     s, ready = wanted.get(name, (None, False))
-                    idle = cache.viewers == 0 and now - cache.last_used > GOP_LINGER
+                    linger = LOW_LINGER if s and s.id == LOW else GOP_LINGER
+                    idle = cache.viewers == 0 and now - cache.last_used > linger
                     if s is None or s.source != cache.source or (not ready and idle):
                         del self.gops[name]
                         await cache.stop()

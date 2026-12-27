@@ -142,6 +142,31 @@ def test_ready_streams_setting(client) -> None:  # type: ignore[no-untyped-def]
     assert client.get("/api/cameras/demo").json()["ready_streams"] == ["main", "sub"]
 
 
+def test_the_low_stream_of_an_mjpeg_camera_starts_quickly(client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import dataclasses
+
+    from norn.probe import StreamProbe
+
+    client.post("/api/cameras", json={"id": "old", "name": "Old", "driver": "rtsp", "url": "rtsp://c/1"})
+    hub = client.app.state.hub
+    probe = StreamProbe(ok=True, width=640, height=480, codec="mjpeg", fps=10)
+    hub.cameras["old"].probe = {"main": probe}
+    data = client.get("/api/cameras/old").json()
+    assert [(s["id"], s["mp4"]) for s in data["streams"]] == [("main", False), ("low", True)]
+    s, ready = hub._gop_streams()["old_low"]
+    assert not ready and s.source == hub.streams()["old_low"]  # made only while watched
+
+    assert s.source == "ffmpeg:old#video=h264#width=480#raw=low#input=quick"
+    assert {"low", "quick"} <= hub.go2rtc.config({})["ffmpeg"].keys()
+    assert not any(" " in source for source in hub.streams().values())  # go2rtc's API refuses those
+
+    hub.cameras["old"].probe = {"main": dataclasses.replace(probe, codec="h264", width=1920)}
+    assert hub.streams()["old_low"] == "ffmpeg:old#video=h264#width=480#raw=low"
+    # A go2rtc that Norn doesn't run lacks the templates.
+    monkeypatch.setattr(hub, "settings", dataclasses.replace(hub.settings, go2rtc_mode="external"))
+    assert hub.streams()["old_low"] == "ffmpeg:old#video=h264#width=480"
+
+
 def _timed(track: int, key: bool, time: int) -> bytes:
     return gop.with_time(fragment(track, key), time)
 
