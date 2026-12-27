@@ -14,6 +14,7 @@
 	import ControlField from '#lib/components/ControlField.svelte';
 	import QuickControls from '#lib/components/QuickControls.svelte';
 	import DetectionOverlay from '#lib/components/DetectionOverlay.svelte';
+	import { pictureFrame } from '#lib/picture.js';
 	import CameraActivity from '#lib/components/CameraActivity.svelte';
 	import RecordingDialog from '#lib/components/RecordingDialog.svelte';
 	import EventBadge from '#lib/components/EventBadge.svelte';
@@ -77,6 +78,19 @@
 		return () => {
 			img.onload = null;
 		};
+	});
+
+	// Where the picture is in the frame: not all of it in fullscreen, or when the stream playing
+	// has another shape than the still.
+	let frameWidth = $state(0);
+	let frameHeight = $state(0);
+	const picture = $derived.by(() => {
+		const s = camera?.streams.find((s) => s.id === playing);
+		return pictureFrame(
+			s?.width && s.height ? s.width / s.height : aspect,
+			frameWidth,
+			frameHeight
+		);
 	});
 
 	// What Norn's AI sees, drawn on the video: only where it looks for objects. On by default.
@@ -271,6 +285,8 @@
 			<!-- The video at its own shape (4:3 has no black bars), never taller than the screen. -->
 			<div
 				bind:this={frame}
+				bind:clientWidth={frameWidth}
+				bind:clientHeight={frameHeight}
 				data-ptz-keys
 				class="group relative mx-auto w-full overflow-hidden rounded-2xl border border-line bg-black shadow-[0_30px_80px_-40px_rgb(0_0_0/0.9)] lg:w-[min(100%,calc((100dvh_-_13rem)*var(--aspect)))]"
 				style="aspect-ratio:{aspect};--aspect:{aspect}"
@@ -288,7 +304,11 @@
 							class="h-full w-full"
 						/>
 					{/key}
-					{#if nornObjects && showObjects}<DetectionOverlay camera={camera.id} />{/if}
+					{#if nornObjects && showObjects}
+						<div class="pointer-events-none absolute" style={picture}>
+							<DetectionOverlay camera={camera.id} />
+						</div>
+					{/if}
 				{:else}
 					<div class="grid h-full place-items-center text-sm text-white/60">
 						{camera.enabled ? 'No stream' : 'This camera is disabled'}

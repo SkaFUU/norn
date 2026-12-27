@@ -3,6 +3,7 @@
 	// hide while it plays and nobody moves. Fullscreen shows all of it, with what lies on top.
 	import type { Snippet } from 'svelte';
 	import { formatDuration } from '../format';
+	import { pictureFrame } from '../picture';
 	import { playbackSpeed, setPlaybackSpeed, SPEEDS } from '../playback';
 	import Play from '@lucide/svelte/icons/play';
 	import Pause from '@lucide/svelte/icons/pause';
@@ -34,12 +35,7 @@
 	let width = $state(16);
 	let height = $state(9);
 	let size = $state<[number, number]>([16, 9]);
-	const frame = $derived.by(() => {
-		const ratio = size[0] / size[1] / (width / height || 16 / 9);
-		return ratio >= 1
-			? `left:0;width:100%;top:${(100 - 100 / ratio) / 2}%;height:${100 / ratio}%`
-			: `top:0;height:100%;left:${(100 - 100 * ratio) / 2}%;width:${100 * ratio}%`;
-	});
+	const frame = $derived(pictureFrame(size[0] / size[1], width, height));
 
 	const HIDE_AFTER = 2500;
 	const SKIP = 5; // seconds an arrow key skips
