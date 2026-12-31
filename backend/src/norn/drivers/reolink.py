@@ -69,6 +69,31 @@ class _QuietPasswordWarning(logging.Filter):
 logging.getLogger("reolink_aio.api").addFilter(_QuietPasswordWarning())
 
 
+class _Host(Host):
+    """reolink_aio's Host that stays in Baichuan-only mode for cameras without AI.
+
+    reolink_aio leaves that mode by itself when the camera's abilities say it has an HTTP API: it
+    then reads everything again over HTTPS, and opens that port if it is closed. The small web
+    server of older models (RLC-410, RLC-420) is too slow for that: every request times out, and
+    the camera looks offline while its video runs. Baichuan has all the driver needs from them.
+    """
+
+    _bc_only = False
+
+    @property
+    def baichuan_only(self) -> bool:
+        return self._bc_only
+
+    @baichuan_only.setter
+    def baichuan_only(self, value: bool) -> None:
+        # Set by Host.__init__, and by Baichuan.get_abilities once it has read the abilities.
+        self._bc_only = value or (self._bc_only and not self._has_ai())
+
+    def _has_ai(self) -> bool:
+        # Each bit from the second on is a kind the camera detects (people, vehicles, ...).
+        return self.baichuan.api_version("aitype", CHANNEL) >> 1 > 0
+
+
 class ReolinkOptions(DriverOptions):
     host: str = Field(title="Address", description="IP address or host name")
     username: str = Field("admin", title="Username")
@@ -100,7 +125,7 @@ class ReolinkDriver(Driver):
         # Created on first use: reolink_aio opens an aiohttp session, which needs a running loop.
         if self._api is None:
             o = self.options
-            self._api = Host(
+            self._api = _Host(
                 o.host, o.username, o.password, bc_port=o.baichuan_port, bc_only=True, timeout=15
             )
         return self._api
