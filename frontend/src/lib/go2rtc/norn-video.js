@@ -14,6 +14,8 @@ class NornVideo extends VideoRTC {
 		// go2rtc's own page and view watching can't be undone: this class watches instead (see watch).
 		this.visibilityCheck = false;
 		this.visibilityThreshold = 0;
+		// Nobody will hear this player (a tile on the Live page): see onpcvideo.
+		this.silent = false;
 	}
 
 	// Pause when the page is hidden or the player is scrolled out of view (go2rtc's grace period
@@ -128,6 +130,10 @@ class NornVideo extends VideoRTC {
 	}
 
 	onpcvideo(video) {
+		// MSE only bridges the time until WebRTC is up, but go2rtc's player stays with MSE when just
+		// that has the sound (AAC can't go over WebRTC). Without need for sound that is no reason:
+		// some cameras' small streams stall at every keyframe over MSE, and run smoothly over WebRTC.
+		if (this.silent) this.mseCodecs = this.mseCodecs.replaceAll('mp4a.', '');
 		super.onpcvideo(video);
 		if (this.pcState !== WebSocket.CLOSED) this.emit('norn-mode', 'webrtc');
 		this.video.controls = false;
