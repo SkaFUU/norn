@@ -48,6 +48,28 @@ function takesOver(silent: boolean, mseCodecs: string, audioTracks = 0): boolean
 	return tookOver;
 }
 
+describe('the state after a stall', () => {
+	it('is playing again once the time moves, even without a playing event', () => {
+		const video = Object.assign(new FakeElement(), { style: {}, paused: false, readyState: 2 });
+		vi.stubGlobal('document', { createElement: () => video });
+		vi.stubGlobal('window', { navigator: { userAgent: '' } });
+		const player = new NornVideo() as Player & EventTarget & { oninit(): void };
+		Object.assign(player, { background: true, appendChild: () => undefined });
+		const states: string[] = [];
+		player.addEventListener('norn-state', (e) => states.push((e as CustomEvent).detail));
+		player.oninit();
+
+		video.dispatchEvent(new Event('playing'));
+		video.dispatchEvent(new Event('waiting'));
+		video.dispatchEvent(new Event('timeupdate')); // no frame to go on with yet
+		expect(states).toEqual(['playing', 'connecting']);
+		video.readyState = 4;
+		video.dispatchEvent(new Event('timeupdate'));
+		video.dispatchEvent(new Event('timeupdate')); // told once
+		expect(states).toEqual(['playing', 'connecting', 'playing']);
+	});
+});
+
 describe('WebRTC taking over from MSE', () => {
 	it('stays with MSE when only that has the sound', () => {
 		expect(takesOver(false, 'avc1.640033,mp4a.40.2')).toBe(false);
