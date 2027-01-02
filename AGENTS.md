@@ -104,8 +104,8 @@ image or the PyPI package `norn-hub`. The name may change later.
     removes credentials from every line.
   - `resources.py`: CPU and memory of Norn and its child processes (psutil), and the GPU.
   - `recordings.py`: the folder layout is the index (`<camera>/<YYYY-MM-DD>/<HH-MM-SS>_<trigger>.mp4`).
-    A `.jpg` without a video next to it is a picture. Everything but `manual` expires after
-    `retention_days`; `prune` deletes per file.
+    A `.jpg` without a video next to it is a picture. Everything but `manual` (the trigger, or
+    one of the sidecar's `events`) expires after `retention_days`; `prune` deletes per file.
     `Library.path` validates every part; never build a recordings path another way.
   - `api.py`: the API under `/api`, the WebSocket `/api/stream` that forwards to go2rtc (so the
     browser needs only port 8000 plus 8555 for WebRTC media), `/api/events`, and the web app with

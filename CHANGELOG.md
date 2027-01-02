@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Recordings: a detection's clip during which someone pressed Record stays until it is deleted, like
+  other manual recordings. Before, it expired with the detections.
+
 ## 0.14.1 — 2027-01-02
 
 - Reolink: older cameras without AI (RLC-410, RLC-420) no longer show as offline while their video

@@ -67,6 +67,24 @@ def test_prune_keeps_manual(library: Library) -> None:
     assert [r.id for r in library.list()] == ["door/2026-11-15/14-32-07_manual.mp4"]
 
 
+def test_a_detection_clip_extended_by_hand_stays(library: Library) -> None:
+    """Record pressed during a detection's clip makes that one longer: it is a manual one too."""
+    folder = library.root / "yard" / "2026-11-15"
+    (folder / "09-00-00_motion.json").write_text(json.dumps({"events": ["manual", "motion"]}))
+    touch(folder / "10-00-00_motion.mp4").with_suffix(".json").write_text(
+        json.dumps({"events": ["motion", "person"]})
+    )
+    touch(folder / "11-00-00_motion.mp4").with_suffix(".json").write_text(json.dumps({"events": 3}))
+    by_hand = library.get("yard", "2026-11-15", "09-00-00_motion.mp4")
+    assert by_hand and by_hand.kept and by_hand.to_json(14)["expires"] is None
+    assert library.prune(1, now=datetime(2030, 1, 1)) == [
+        "door/2026-11-14/08-00-00_continuous.mp4",
+        "yard/2026-11-15/11-00-00_motion.mp4",
+        "yard/2026-11-15/10-00-00_motion.mp4",
+    ]
+    assert library.evict(max_bytes=1)[0] == []
+
+
 def test_expires() -> None:
     start = datetime(2026, 11, 15, 10)
     assert expires(start, "continuous", 14) == datetime(2026, 11, 29, 10)

@@ -11,7 +11,8 @@ taken on a timer, else what started the clip (`manual`, `webhook`, `motion`, ...
 a video next to it is a picture. Times are the local time of the server.
 
 Recordings that Norn made by itself expire after the retention time; `manual` ones are kept until
-someone deletes them. The temporary storage (see recorder.py) has the same layout.
+someone deletes them, and so is a clip of another trigger during which someone pressed Record. The
+temporary storage (see recorder.py) has the same layout.
 """
 
 from __future__ import annotations
@@ -70,11 +71,14 @@ class Recording:
 
     @property
     def kept(self) -> bool:
-        """Never deleted by Norn: recorded by hand, or pinned."""
-        return self.trigger in KEPT or self.pinned
+        """Never deleted by Norn: recorded by hand (also when that only made a clip that was
+        running longer: then it is one of the sidecar's "events"), or pinned."""
+        events = self.meta.get("events")
+        by_hand = isinstance(events, list) and any(trigger in events for trigger in KEPT)
+        return self.trigger in KEPT or by_hand or self.pinned
 
     def to_json(self, retention_days: int = 0) -> dict[str, Any]:
-        end = None if self.pinned else expires(self.start, self.trigger, retention_days)
+        end = None if self.kept else expires(self.start, self.trigger, retention_days)
         return {
             "id": self.id,
             "camera": self.camera,
@@ -233,7 +237,7 @@ class Library:
                 if day > newest_day:
                     continue
                 for recording in self._day(camera, day):
-                    if recording.pinned:
+                    if recording.kept:
                         continue
                     end = expires(recording.start, recording.trigger, retention_days)
                     if end and end <= now and self.delete(camera, day, recording.name):
