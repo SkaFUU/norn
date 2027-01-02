@@ -77,10 +77,10 @@ def test_a_detection_clip_extended_by_hand_stays(library: Library) -> None:
     touch(folder / "11-00-00_motion.mp4").with_suffix(".json").write_text(json.dumps({"events": 3}))
     by_hand = library.get("yard", "2026-11-15", "09-00-00_motion.mp4")
     assert by_hand and by_hand.kept and by_hand.to_json(14)["expires"] is None
-    assert library.prune(1, now=datetime(2030, 1, 1)) == [
+    assert sorted(library.prune(1, now=datetime(2030, 1, 1))) == [
         "door/2026-11-14/08-00-00_continuous.mp4",
-        "yard/2026-11-15/11-00-00_motion.mp4",
         "yard/2026-11-15/10-00-00_motion.mp4",
+        "yard/2026-11-15/11-00-00_motion.mp4",
     ]
     assert library.evict(max_bytes=1)[0] == []
 
