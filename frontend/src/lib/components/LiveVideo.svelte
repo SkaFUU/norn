@@ -13,6 +13,8 @@
 		codec?: string | null;
 		fit?: 'contain' | 'cover';
 		muted?: boolean;
+		/** Never any sound, so WebRTC may take over from MSE even where only MSE has the sound. */
+		silent?: boolean;
 		mode?: string | null;
 		element?: HTMLElement | null;
 		class?: string;
@@ -28,6 +30,7 @@
 		codec = null,
 		fit = 'contain',
 		muted = true,
+		silent = false,
 		mode = $bindable(null),
 		element = $bindable(null),
 		class: className = '',
@@ -69,8 +72,9 @@
 	});
 
 	$effect(() => {
-		const el = element as (HTMLElement & { src: string; mode: string }) | null;
+		const el = element as (HTMLElement & { src: string; mode: string; silent: boolean }) | null;
 		if (!el) return;
+		el.silent = silent;
 		// MJPEG can't go over WebRTC or MSE; go2rtc sends it as JPEG frames instead.
 		el.mode = currentCodec === 'mjpeg' ? 'mjpeg' : 'webrtc,mse,hls,mjpeg';
 		el.src = urls.stream(camera, current);

@@ -68,6 +68,7 @@
 					codec={stream.codec}
 					{ladder}
 					bind:playing
+					silent
 					fit="cover"
 					class="h-full w-full"
 				/>
