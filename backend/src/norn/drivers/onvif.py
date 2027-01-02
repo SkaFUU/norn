@@ -71,6 +71,8 @@ class OnvifDriver(Driver):
         self.client = OnvifClient(o.host, o.port, o.username, o.password)
         self.profiles: list[Profile] = []
         self.uris: list[str] = []
+        self.codecs: list[str] = []  # of the streams in `uris`
+        self._ranges: dict[str, tuple[float, float]] | None = None  # of the image settings
         self.error: str | None = None
         self._connected = False
         self._lock = asyncio.Lock()
@@ -91,19 +93,19 @@ class OnvifDriver(Driver):
                 return
             await self.client.connect()
             self.profiles = await self.client.profiles()
-            self.uris = []
+            self.uris, self.codecs = [], []
             for profile in self.profiles[:2]:
                 uri = await self.client.stream_uri(profile.token)
                 if uri:
                     self.uris.append(uri)
+                    self.codecs.append((profile.encoding or "").lower())
             self._connected = True
             self.error = None
 
     def streams(self) -> list[Stream]:
         o = self.options
         streams = []
-        for i, uri in enumerate(self.uris[:2]):
-            codec = (self.profiles[i].encoding or "").lower() if i < len(self.profiles) else ""
+        for i, (uri, codec) in enumerate(zip(self.uris, self.codecs, strict=True)):
             streams.append(
                 Stream(
                     id="main" if i == 0 else "sub",
@@ -162,11 +164,21 @@ class OnvifDriver(Driver):
             xml = await self.client.imaging_settings(source)
         except OnvifError:
             return []
+        if self._ranges is None:
+            try:
+                self._ranges = await self.client.imaging_ranges(source)
+            except OnvifError:
+                self._ranges = {}  # the camera doesn't say: guess from the values
         controls = []
         for tag in IMAGING_LEVELS:
-            level = value(xml, tag)
-            if level is None:
+            try:
+                level = float(value(xml, tag) or "")
+            except ValueError:
                 continue
+            if tag not in self._ranges and level > 100:
+                self._ranges[tag] = (0, 255)  # kept, so that the range doesn't shrink with the value
+            low, high = self._ranges.get(tag, (0, 100))
+            fine = high - low <= 10  # 0 to 1, say
             controls.append(
                 Control(
                     id=tag.lower(),
@@ -174,10 +186,10 @@ class OnvifDriver(Driver):
                     kind="range",
                     group="Image",
                     icon="sun" if tag == "Brightness" else None,
-                    value=round(float(level)),
-                    min=0,
-                    max=255 if float(level) > 100 else 100,
-                    step=1,
+                    value=level if fine else round(level),
+                    min=low,
+                    max=high,
+                    step=0.01 if fine else 1,
                 )
             )
         if (ir := value(xml, "IrCutFilter")) is not None:

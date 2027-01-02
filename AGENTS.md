@@ -119,6 +119,8 @@ image or the PyPI package `norn-hub`. The name may change later.
     (`.norn/sessions.json`, hashed) or an API token (`.norn/tokens.json`). Roles: `admin`, and
     `viewer` (reads, and the writes in `auth.VIEWER_WRITES`). New routes that change something
     are admin-only by default; add one to `VIEWER_WRITES` only when a viewer should do it.
+    With a config.yaml that doesn't load at start, its `users` still count (`read_users`); if they
+    can't be read, `hub.locked` keeps the API closed.
   - `discover.py`: finding cameras for the add form. ONVIF's WS-Discovery (a multicast probe
     on every interface; only `NetworkVideoTransmitter`s count), and `check_host`, which asks
     one address over TCP what it is (Foscam CGI status page, ONVIF's clock, Hikvision's login

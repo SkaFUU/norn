@@ -75,8 +75,11 @@ class Push {
 		if (this.support !== 'ok') return;
 		const subscription = await (await registration()).pushManager.getSubscription();
 		if (!subscription) return;
+		// For another key (Norn's was made anew): nothing arrives. Off here; enable() subscribes again.
+		const key = subscription.options.applicationServerKey;
+		if (key && String(new Uint8Array(key)) !== String(keyBytes(this.#key))) return;
 		this.device = this.devices.find((d) => d.endpoint === subscription.endpoint) ?? null;
-		// Subscribed, but Norn forgot it (the push service said it was gone, a new key): again.
+		// Subscribed, but Norn forgot it (the push service said it was gone): again.
 		if (!this.device && Notification.permission === 'granted') {
 			this.device = await api.addDevice(subscription.toJSON());
 			this.devices = [...this.devices, this.device];

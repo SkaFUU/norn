@@ -55,8 +55,11 @@
 	const groups = $derived(byGroup(controls));
 
 	async function setControl(control: CircleControl, value: unknown) {
+		const before = control.value;
+		if (control.kind !== 'button') control.value = value as CircleControl['value'];
 		const result = await store.attempt(() => api.setCircleControl(id, control.id, value));
 		if (!result) {
+			control.value = before;
 			load(id); // show what the cameras really have, not what failed
 			return;
 		}

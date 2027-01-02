@@ -40,11 +40,11 @@ async def test_messages_are_encrypted_for_the_browser_and_signed(
         text = ""
         headers: ClassVar[dict[str, str]] = {}
 
-    def post(url: str, data: bytes, headers: dict[str, str], timeout: Any = None) -> Response:
+    def post(_session: Any, url: str, data: bytes, headers: dict[str, str], timeout: Any = None) -> Response:
         posted.update(url=url, data=data, headers=headers)
         return Response()
 
-    monkeypatch.setattr(pywebpush.requests, "post", post)
+    monkeypatch.setattr(pywebpush.requests.Session, "post", post)
     n = Notifier(tmp_path, NotificationSettings, lambda c: asyncio.sleep(0, None))
     keys = {"p256dh": b64(raw), "auth": b64(auth)}
     n.store.add("https://fcm.googleapis.com/fcm/send/q", keys, "Phone", None)

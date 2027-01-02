@@ -194,9 +194,11 @@ class FoscamHdDriver(Driver):
 
     async def ptz(self, command: PtzCommand) -> None:
         if command.action == "stop":
-            await self._cmd("ptzStopRun")
-            with contextlib.suppress(DriverError):  # cameras without zoom
-                await self._cmd("zoomStop")
+            try:
+                await self._cmd("ptzStopRun")
+            finally:
+                with contextlib.suppress(DriverError):  # cameras without zoom
+                    await self._cmd("zoomStop")
         elif command.action == "home":
             await self._cmd("ptzReset")
         elif command.action == "goto":

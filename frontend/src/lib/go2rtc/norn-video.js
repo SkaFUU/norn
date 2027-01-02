@@ -24,12 +24,13 @@ class NornVideo extends VideoRTC {
 		if (this.onvisibility) return;
 		this.onvisibility = () => {
 			if (document.hidden) this.disconnectedCallback();
-			else if (this.isConnected) this.connectedCallback();
+			else if (this.isConnected && this.inView !== false) this.connectedCallback();
 		};
 		document.addEventListener('visibilitychange', this.onvisibility);
 		this.observer = new IntersectionObserver(
 			(entries) => {
 				for (const entry of entries) {
+					this.inView = entry.isIntersecting;
 					if (!entry.isIntersecting) this.disconnectedCallback();
 					else if (this.isConnected) this.connectedCallback();
 				}
@@ -43,6 +44,7 @@ class NornVideo extends VideoRTC {
 		document.removeEventListener('visibilitychange', this.onvisibility);
 		this.observer?.disconnect();
 		this.onvisibility = this.observer = null;
+		this.inView = undefined;
 	}
 
 	connectedCallback() {

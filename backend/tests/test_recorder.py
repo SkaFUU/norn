@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,8 @@ from norn.recorder import (
     Clip,
     Piece,
     Recorder,
+    _errors,
+    _later,
     brief,
     remux,
     retime,
@@ -283,3 +286,21 @@ async def test_the_log_says_what_the_buffers_hold(recorder: Recorder, settings: 
     recorder._buffers["c"] = buffer
     assert "c 4.0 MB (largest piece 3.0)" in recorder.buffers_hold()
     recorder._buffers.clear()
+
+
+async def test_two_clips_never_share_a_file(recorder: Recorder) -> None:
+    old = await recorder.record_clip("c", "person", 10)
+    old.closing = True
+    old.path = recorder.temp.file_path("c", datetime.fromtimestamp(int(time.time())), "person")
+    touch(old.path.with_suffix(".ts"))
+    touch(old.path.with_name(f"{_later(old.path).name}"))
+    new = await recorder.record_clip("c", "person", 10)
+    assert not new.path.exists() and not new.path.with_suffix(".ts").exists() and new.path != old.path
+
+
+async def test_ffmpegs_errors_are_kept_in_part() -> None:
+    code = "import sys; sys.stderr.write('first ' + 'x' * 300_000 + ' last')"
+    process = await asyncio.create_subprocess_exec(sys.executable, "-c", code, stderr=asyncio.subprocess.PIPE)
+    text = await _errors(process)
+    assert process.returncode == 0 and len(text) == 40_000
+    assert text.startswith(b"first ") and text.endswith(b" last")

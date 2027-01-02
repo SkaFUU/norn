@@ -199,3 +199,94 @@ def test_a_refused_change_changes_nothing(app: TestClient) -> None:
     app.post("/api/users", json={"name": "ben", "password": "viewer pass"})
     assert app.put("/api/users/ben", json={"role": "admin", "password": "short"}).status_code == 422
     assert next(u for u in app.get("/api/users").json() if u["name"] == "ben")["role"] == "viewer"
+
+
+def test_a_broken_config_doesnt_open_norn(app: TestClient, settings: Settings) -> None:
+    app.post("/api/users/first", json=ADMIN)
+    text = settings.config_path.read_text()
+    # A key Norn doesn't know: the config is refused, but its users still count.
+    settings.config_path.write_text(text + "\nnonsense: 1\n")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/cameras").status_code == 401
+        assert client.post("/api/auth/login", json=ADMIN).status_code == 200
+        assert "nonsense" in client.get("/api/info").text
+    # Not even YAML: nobody gets in, and nobody can become the first user.
+    settings.config_path.write_text(text + "\nbroken: [1,\n")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/auth").json() == {"enabled": True, "user": None}
+        assert client.get("/api/cameras").status_code == 503
+        assert client.post("/api/users/first", json=ADMIN).status_code == 503
+    # Without users, a broken config shows its error, as before.
+    settings.config_path.write_text("# users: none\nbroken: [1,\n")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/cameras").status_code == 200
+
+
+def test_a_newline_doesnt_get_past_the_rules(app: TestClient) -> None:
+    app.post("/api/users/first", json=ADMIN)
+    app.post("/api/users", json={"name": "ben", "password": "viewer pass"})
+    viewer = other(app)
+    viewer.post("/api/auth/login", json={"name": "ben", "password": "viewer pass"})
+    for path in ("/api/logs%0A", "/api/users%0A", "/api/logs/file%0A"):
+        assert viewer.get(path).status_code == 404
+
+
+def test_guesses_at_once_and_at_the_password_change(app: TestClient) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    app.post("/api/users/first", json=ADMIN)
+    guesser = other(app)
+    with ThreadPoolExecutor(20) as pool:
+        codes = list(
+            pool.map(
+                lambda _: guesser.post("/api/auth/login", json={**ADMIN, "password": "guess"}).status_code,
+                range(20),
+            )
+        )
+    assert codes.count(401) == 5 and codes.count(429) == 15
+    body = {"current": "guess", "password": "new password"}
+    codes = [app.put("/api/auth/password", json=body).status_code for _ in range(7)]
+    assert codes == [403] * 5 + [429] * 2
+
+
+def test_other_apps_cookies_dont_matter(app: TestClient) -> None:
+    app.post("/api/users/first", json=ADMIN)
+    session = app.cookies["norn_session"]
+    headers = {"Cookie": f'foo={{"a":1}}; bad[x]=1; norn_session={session}'}
+    assert other(app).get("/api/cameras", headers=headers).status_code == 200
+
+
+async def test_a_lasting_response_ends_with_its_access(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from norn import auth_api
+    from norn.auth import Auth
+    from norn.config import UserConfig
+
+    monkeypatch.setattr(auth_api, "RECHECK_SECONDS", -1)
+    auth = Auth(settings.config_path.parent)
+    hub = SimpleNamespace(config=SimpleNamespace(users={"anna": UserConfig(password="x")}), locked=False)
+    token, secret = auth.new_token("anna", "player")
+    chunks: list[dict] = []
+
+    async def video(scope, receive, send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        for i in range(5):
+            if i == 2:
+                auth.remove_token("anna", token.id)
+            await send({"type": "http.response.body", "body": b"x", "more_body": True})
+
+    async def send(message: dict) -> None:
+        chunks.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/cameras/door/live.mp4",
+        "headers": [(b"authorization", f"Bearer {secret}".encode())],
+    }
+    await auth_api.AuthMiddleware(video, auth, hub)(scope, None, send)  # type: ignore[arg-type]
+    assert len(chunks) == 3  # the start and two pieces

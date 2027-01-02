@@ -44,14 +44,22 @@ from .base import (
 QUIET = 5.0  # seconds without an "active" message after which a detection has ended
 
 
-def parse_alerts(buffer: str) -> tuple[list[tuple[str, bool]], str]:
-    """Complete <EventNotificationAlert> blocks in `buffer` as (kind, active); the rest stays."""
+def other_channel(block: str, channel: int) -> bool:
+    """Whether an alert is about another input of an NVR. NVRs may count their network cameras
+    from 33; 0 and no number say nothing."""
+    ids = {xml_value(block, tag) for tag in ("channelID", "dynChannelID")} - {None, "", "0"}
+    return bool(ids) and not ids & {str(channel), str(channel + 32)}
+
+
+def parse_alerts(buffer: str, channel: int = 1) -> tuple[list[tuple[str, bool]], str]:
+    """Complete <EventNotificationAlert> blocks of `channel` in `buffer` as (kind, active); the
+    rest stays."""
     found = []
     while (end := buffer.find("</EventNotificationAlert>")) >= 0:
         block, buffer = buffer[: end + 25], buffer[end + 25 :]
         event_type = (xml_value(block, "eventType") or "").lower()
         kind = HIKVISION_EVENTS.get(event_type)
-        if kind is None:
+        if kind is None or other_channel(block, channel):
             continue
         kind = HIKVISION_TARGETS.get((xml_value(block, "targetType") or "").lower(), kind)
         found.append((kind, (xml_value(block, "eventState") or "").lower() == "active"))
@@ -192,7 +200,7 @@ class HikvisionDriver(Driver):
                     raise DriverError(f"HTTP {r.status_code}")
                 buffer = ""
                 async for chunk in r.aiter_text():
-                    alerts, buffer = parse_alerts(buffer + chunk)
+                    alerts, buffer = parse_alerts(buffer + chunk, self.options.channel)
                     for alert in alerts:
                         queue.put_nowait(alert)
             raise DriverError("the camera closed the alert stream")
@@ -222,14 +230,20 @@ class HikvisionDriver(Driver):
             reason = xml_value(response.text, "subStatusCode") or f"HTTP {response.status_code}"
             raise DriverError(f"the camera refused the firmware: {reason}")
         # statusCode 7 is "reboot required": the new firmware is installed on the next start.
-        await self._request("PUT", "System/reboot")
+        try:
+            await self._request("PUT", "System/reboot")
+        except DriverError as e:
+            if not isinstance(e.__cause__, httpx.TransportError):
+                raise
+            # No answer: the camera is restarting already.
 
     async def _request(self, method: str, path: str, content: str | None = None) -> str:
         path = path.format(ch=self.options.channel)
         headers = {"Content-Type": "application/xml"} if content else None
         response = await request(self._client, method, path, content=content, headers=headers)
+        # 7: the camera took the setting, which needs a restart.
         if response.status_code >= 400 or (
-            "<statusCode>" in response.text and xml_value(response.text, "statusCode") not in ("1", None)
+            "<statusCode>" in response.text and xml_value(response.text, "statusCode") not in ("1", "7", None)
         ):
             reason = xml_value(response.text, "subStatusCode") or f"HTTP {response.status_code}"
             raise DriverError(f"{path}: {reason}")

@@ -12,6 +12,7 @@
 		formatDay,
 		formatDuration,
 		formatTime,
+		localDay,
 		noVideo,
 		triggerLabel,
 		unconfirmed,
@@ -188,7 +189,7 @@
 					{store.camera(recording.camera)?.name ?? recording.camera}
 				</div>
 				<div class="text-xs text-muted">
-					{formatDay(recording.day)} · {formatTime(recording.start)} · {triggerLabel(
+					{formatDay(localDay(recording.start))} · {formatTime(recording.start)} · {triggerLabel(
 						recording.trigger
 					)}{#if clipSources(recording)}{` (${clipSources(recording)})`}{/if}
 					{#if lost}· No video{:else}{#if recording.duration}· {formatDuration(

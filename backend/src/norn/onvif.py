@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import hashlib
+import html
 import os
 import re
 from dataclasses import dataclass, field
@@ -36,7 +37,8 @@ class OnvifError(Exception):
 def values(xml: str, tag: str) -> list[str]:
     """The text of every element with this local name, whatever its namespace prefix."""
     return [
-        v.strip() for v in re.findall(rf"<(?:[\w-]+:)?{tag}(?:\s[^>]*)?>([^<]*)</(?:[\w-]+:)?{tag}>", xml)
+        html.unescape(v.strip())
+        for v in re.findall(rf"<(?:[\w-]+:)?{tag}(?:\s[^>]*)?>([^<]*)</(?:[\w-]+:)?{tag}>", xml)
     ]
 
 
@@ -46,7 +48,8 @@ def value(xml: str, tag: str) -> str | None:
 
 
 def attributes(xml: str, tag: str, attribute: str) -> list[str]:
-    return re.findall(rf"<(?:[\w-]+:)?{tag}\s[^>]*?\b{attribute}=\"([^\"]*)\"", xml)
+    found = re.findall(rf"<(?:[\w-]+:)?{tag}\s[^>]*?\b{attribute}=\"([^\"]*)\"", xml)
+    return [html.unescape(v) for v in found]
 
 
 @dataclass
@@ -235,6 +238,23 @@ class OnvifClient:
             "imaging",
             f"<GetImagingSettings xmlns='{{imaging}}'><VideoSourceToken>{_escape(source)}</VideoSourceToken></GetImagingSettings>",
         )
+
+    async def imaging_ranges(self, source: str) -> dict[str, tuple[float, float]]:
+        """The lowest and highest value of each image setting (Brightness, ...) that has them."""
+        xml = await self.call(
+            "imaging",
+            f"<GetOptions xmlns='{{imaging}}'><VideoSourceToken>{_escape(source)}</VideoSourceToken></GetOptions>",
+        )
+        ranges = {}
+        for tag in ("Brightness", "Contrast", "ColorSaturation", "Sharpness"):
+            block = re.search(rf"<(?:[\w-]+:)?{tag}>(.*?)</(?:[\w-]+:)?{tag}>", xml, re.S)
+            low, high = (value(block[1], "Min"), value(block[1], "Max")) if block else (None, None)
+            try:
+                if low is not None and high is not None and float(low) < float(high):
+                    ranges[tag] = (float(low), float(high))
+            except ValueError:
+                continue
+        return ranges
 
     async def set_imaging(self, source: str, settings_xml: str) -> None:
         await self.call(

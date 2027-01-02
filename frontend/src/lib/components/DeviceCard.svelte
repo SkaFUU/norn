@@ -43,8 +43,10 @@
 		if (ok) store.refresh();
 	}
 
-	function setAutoUpdate(value: boolean) {
-		store.attempt(() => api.updateCamera(camera.id, cameraBody(camera, { auto_update: value })));
+	async function setAutoUpdate(box: HTMLInputElement) {
+		const body = cameraBody(camera, { auto_update: box.checked });
+		const ok = await store.attempt(() => api.updateCamera(camera.id, body));
+		if (!ok) box.checked = camera.auto_update; // it failed: show what is so
 	}
 
 	const rows = $derived(
@@ -210,7 +212,7 @@
 						type="checkbox"
 						class="mt-1 size-4 accent-[var(--accent)]"
 						checked={camera.auto_update}
-						onchange={(e) => setAutoUpdate(e.currentTarget.checked)}
+						onchange={(e) => setAutoUpdate(e.currentTarget)}
 					/>
 				</label>
 			</div>

@@ -132,7 +132,12 @@
 	async function save() {
 		saving = true;
 		const ok = await store.attempt(async () => {
-			if (cameraDirty) await api.updateCamera(camera.id, cameraBody(camera, own));
+			// Only what changed here: the rest may have been changed elsewhere meanwhile.
+			const saved = before as Record<string, unknown>;
+			const changes = Object.fromEntries(
+				Object.entries(own).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(saved[k]))
+			);
+			if (cameraDirty) await api.updateCamera(camera.id, cameraBody(camera, changes));
 			const was = JSON.parse(presetsBefore) as Record<string, PresetRecording>;
 			for (const [id, p] of Object.entries(cleanPresets)) {
 				if (JSON.stringify(p) !== JSON.stringify(was[id]) && camera.presets_norn[id])

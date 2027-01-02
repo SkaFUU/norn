@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from collections.abc import AsyncIterator, Callable
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from reolink_aio.exceptions import ApiError, ReolinkConnectionError
 
+from norn.drivers.base import DriverError
 from norn.drivers.reolink import ReolinkDriver, ReolinkOptions
 
 # The answer to message 199. netPort > 1: "I have an HTTP API".
@@ -92,3 +97,34 @@ async def test_camera_with_ai_keeps_reolink_aios_choice(camera: Camera) -> None:
     assert (await driver.info()).online
     assert driver.api.baichuan_only
     assert http == []
+
+
+@pytest.mark.parametrize(
+    ("error", "restores"),
+    [(ReolinkConnectionError("lost"), True), (ApiError("validation failed", rspCode=402), False)],
+)
+async def test_firmware_is_uploaded_once(
+    camera: Camera, monkeypatch: pytest.MonkeyPatch, error: Exception, restores: bool
+) -> None:
+    """A second upload could hit a camera that is installing the first."""
+    driver, _ = camera("")
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("camera.pak", b"firmware")
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=package.getvalue()))
+    client = httpx.AsyncClient
+    monkeypatch.setattr("norn.drivers.reolink.httpx.AsyncClient", lambda **_: client(transport=transport))
+    driver._latest = SimpleNamespace(version_string="v2", download_url="https://reolink.com/camera.zip")
+    uploads: list[str] = []
+
+    async def upload(_image: bytes, name: str) -> None:
+        uploads.append(name)
+        raise error
+
+    monkeypatch.setattr(driver.api.baichuan, "upload_firmware", upload)
+    with pytest.raises(DriverError):
+        await driver.firmware_online_update()
+    assert uploads == ["camera.pak"]
+    assert (driver._restore is not None) == restores  # it may install: its ports are watched
+    if driver._restore:
+        driver._restore.cancel()

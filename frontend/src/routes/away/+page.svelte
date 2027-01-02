@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Away: for holidays. Detections record at any time, with their own triggers.
 	import { SettingsForm } from '#lib/settings-form.svelte.js';
+	import { store } from '#lib/state.svelte.js';
 	import SaveBar from '#lib/components/SaveBar.svelte';
 	import SettingsSection from '#lib/components/SettingsSection.svelte';
 	import TriggerSetting from '#lib/components/TriggerSetting.svelte';
@@ -82,22 +83,24 @@
 			</div>
 		</SettingsSection>
 
-		<SettingsSection
-			title="What records while away"
-			description="On every camera. Leave them empty to use the usual triggers, at any time of day."
-			icon={Zap}
-		>
-			<TriggerSetting
-				label="Record on"
-				hint="What starts a clip while away."
-				bind:value={form.away.triggers as string[] | null}
-			/>
-			<IntervalSetting
-				label="Pictures"
-				hint="Off: as usual."
-				bind:value={form.away.picture_seconds}
-			/>
-		</SettingsSection>
+		{#if store.isAdmin}<!-- a viewer may switch and plan it, not change what records -->
+			<SettingsSection
+				title="What records while away"
+				description="On every camera. Leave them empty to use the usual triggers, at any time of day."
+				icon={Zap}
+			>
+				<TriggerSetting
+					label="Record on"
+					hint="What starts a clip while away."
+					bind:value={form.away.triggers as string[] | null}
+				/>
+				<IntervalSetting
+					label="Pictures"
+					hint="Off: as usual."
+					bind:value={form.away.picture_seconds}
+				/>
+			</SettingsSection>
+		{/if}
 	{:else}
 		<div class="h-64 animate-pulse rounded-2xl bg-surface-2"></div>
 	{/if}

@@ -110,10 +110,10 @@
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let last = 0;
 		const off = store.on((e) => {
-			const deleted = e.type === 'recording.deleted';
-			if (!deleted && !(following && e.type.startsWith('recording.'))) return;
-			if (!['recording.finished', 'recording.deleted', 'recording.picture'].includes(e.type))
-				return;
+			const always = e.type === 'recording.deleted' || e.type === 'reconnected';
+			if (!always && !(following && e.type.startsWith('recording.'))) return;
+			const kinds = ['recording.finished', 'recording.deleted', 'recording.picture', 'reconnected'];
+			if (!kinds.includes(e.type)) return;
 			if (timer) return;
 			timer = setTimeout(
 				() => {

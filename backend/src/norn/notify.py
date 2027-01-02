@@ -274,9 +274,12 @@ class Notifier:
         return sent
 
     async def _webpush(self, device: Device, data: str) -> int:
+        import requests
         from pywebpush import WebPushException, webpush
 
         def post() -> int:
+            session = requests.Session()
+            session.max_redirects = 0  # a push service doesn't redirect; another address isn't checked
             try:
                 response = webpush(
                     subscription_info={"endpoint": device.endpoint, "keys": device.keys},
@@ -286,11 +289,14 @@ class Notifier:
                     ttl=TTL,
                     timeout=10,
                     headers={"Urgency": "high"},
+                    requests_session=session,
                 )
             except WebPushException as e:
                 if e.response is not None:
                     return e.response.status_code
                 raise
+            finally:
+                session.close()
             return response.status_code  # type: ignore[union-attr]
 
         return await asyncio.to_thread(post)

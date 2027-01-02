@@ -8,7 +8,7 @@ import logging
 import shutil
 import time
 from collections import OrderedDict
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -188,6 +188,8 @@ class Hub:
         self.recorder.preset_of = self.preset_of
         self.cameras: dict[str, Camera] = {}
         self.config_error: str | None = None
+        self._broken: int | None = None  # the mtime of a config.yaml that didn't load: reported once
+        self.locked = False  # the config names users, maybe, but can't be read: the API stays closed
         self._watcher: asyncio.Task[None] | None = None
         self._poller: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
@@ -255,6 +257,13 @@ class Hub:
             # Start anyway, so the UI can show what's wrong instead of a dead page.
             self.config_error = str(e)
             log.error("%s", e)
+            # But never open to everyone because of a typo: the users still count.
+            users = self.store.read_users()
+            if users is None:
+                self.locked = True
+                log.error("the users in the config can't be read: the API stays closed until it is fixed")
+            else:
+                self.store.config.users = users
         await self._build_cameras()
         await self.go2rtc.start(self.streams())
         self.away = self.config.away.now()
@@ -644,8 +653,25 @@ class Hub:
 
     # Changes from the API. Each one writes config.yaml and then applies it.
     async def put_camera(self, camera_id: str, camera: CameraConfig) -> None:
-        driver_options(camera)
+        await self.change_camera(camera_id, lambda _: camera)
+
+    async def change_camera(
+        self, camera_id: str, change: Callable[[CameraConfig | None], CameraConfig]
+    ) -> None:
+        """Change a camera's config: `change` gets it as it is once no other change is under way,
+        so two at once don't undo each other. None: there is no such camera yet."""
         async with self._lock:
+            current = self.config.cameras.get(camera_id)
+            camera = change(current)
+            driver_options(camera)
+            running = self.cameras.get(camera_id)
+            if (
+                current
+                and running
+                and (running.update or {}).get("state") == "running"
+                and not _same_device(current, camera)
+            ):
+                raise ConfigError("the camera is installing firmware: change its connection after that")
             self.store.put_camera(camera_id, camera)
             await self._apply()
 
@@ -693,22 +719,24 @@ class Hub:
             path = pilot.picture(preset_id)
             await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
             await asyncio.to_thread(path.write_bytes, jpeg)
-        presets = {**camera.config.presets, preset_id: preset}
-        await self.put_camera(camera_id, camera.config.model_copy(update={"presets": presets}))
+        await self._change_presets(camera_id, lambda cfg: {"presets": {**cfg.presets, preset_id: preset}})
         return preset
 
     async def remove_preset(self, camera_id: str, preset_id: str) -> None:
         async with self._preset_lock(camera_id):
-            cfg = self.cameras[camera_id].config
-            if preset_id not in cfg.presets:
-                raise KeyError(preset_id)
-            presets = {k: v for k, v in cfg.presets.items() if k != preset_id}
-            patrol = cfg.patrol
-            if patrol and preset_id in patrol.presets:
-                patrol = patrol.model_copy(update={"presets": [p for p in patrol.presets if p != preset_id]})
-            default = None if cfg.default_preset == preset_id else cfg.default_preset
-            update = {"presets": presets, "patrol": patrol, "default_preset": default}
-            await self.put_camera(camera_id, cfg.model_copy(update=update))
+
+            def change(cfg: CameraConfig) -> dict[str, Any]:
+                if preset_id not in cfg.presets:
+                    raise KeyError(preset_id)
+                presets = {k: v for k, v in cfg.presets.items() if k != preset_id}
+                patrol = cfg.patrol
+                if patrol and preset_id in patrol.presets:
+                    left = [p for p in patrol.presets if p != preset_id]
+                    patrol = patrol.model_copy(update={"presets": left})
+                default = None if cfg.default_preset == preset_id else cfg.default_preset
+                return {"presets": presets, "patrol": patrol, "default_preset": default}
+
+            await self._change_presets(camera_id, change)
         self.pilots[camera_id].picture(preset_id).unlink(missing_ok=True)
 
     async def set_preset_recording(
@@ -716,36 +744,53 @@ class Hub:
     ) -> NornPreset:
         """What records while the camera is at a preset: triggers, clip_seconds and
         prebuffer_seconds (None: the camera's)."""
-        cfg = self.cameras[camera_id].config
-        if preset_id not in cfg.presets:
-            raise KeyError(preset_id)
-        try:
-            preset = NornPreset.model_validate({**cfg.presets[preset_id].model_dump(), **values})
-        except ValidationError as e:
-            raise ConfigError(short_error(e)) from e
-        await self.put_camera(
-            camera_id, cfg.model_copy(update={"presets": {**cfg.presets, preset_id: preset}})
-        )
-        return preset
+
+        def change(cfg: CameraConfig) -> dict[str, Any]:
+            if preset_id not in cfg.presets:
+                raise KeyError(preset_id)
+            try:
+                preset = NornPreset.model_validate({**cfg.presets[preset_id].model_dump(), **values})
+            except ValidationError as e:
+                raise ConfigError(short_error(e)) from e
+            return {"presets": {**cfg.presets, preset_id: preset}}
+
+        await self._change_presets(camera_id, change)
+        return self.config.cameras[camera_id].presets[preset_id]
+
+    async def _change_presets(self, camera_id: str, change: Callable[[CameraConfig], dict[str, Any]]) -> None:
+        def changed(cfg: CameraConfig | None) -> CameraConfig:
+            if cfg is None:
+                raise KeyError(camera_id)
+            return cfg.model_copy(update=change(cfg))
+
+        await self.change_camera(camera_id, changed)
 
     async def set_default_preset(self, camera_id: str, preset_id: str | None) -> None:
-        cfg = self.cameras[camera_id].config
-        if preset_id is not None and preset_id not in cfg.presets:
-            raise KeyError(preset_id)
-        await self.put_camera(camera_id, cfg.model_copy(update={"default_preset": preset_id}))
+        def change(cfg: CameraConfig) -> dict[str, Any]:
+            if preset_id is not None and preset_id not in cfg.presets:
+                raise KeyError(preset_id)
+            return {"default_preset": preset_id}
+
+        await self._change_presets(camera_id, change)
 
     async def order_cameras(self, ids: list[str]) -> None:
         async with self._lock:
             self.store.order_cameras(ids)
             await self._apply()
 
-    async def put_user(self, name: str, user: UserConfig) -> None:
+    async def put_user(self, name: str, user: UserConfig, first: bool = False) -> bool:
+        """Add or change a user. `first`: only while there is none (False: there is one)."""
         async with self._lock:
+            if first and self.config.users:
+                return False
             self.store.put_user(name, user)
+            await self._apply()  # the edit also took over what someone changed in the file by hand
+        return True
 
     async def remove_user(self, name: str) -> None:
         async with self._lock:
             self.store.remove_user(name)
+            await self._apply()
 
     async def put_settings(self, sections: dict[str, BaseModel]) -> None:
         async with self._lock:
@@ -824,10 +869,12 @@ class Hub:
 
     async def reload(self) -> None:
         async with self._lock:
+            mtime = self.store.mtime()
             try:
                 self.store.load()
-                self.config_error = None
+                self.config_error = self._broken = None
             except ConfigError as e:
+                self._broken = mtime
                 self.config_error = str(e)
                 log.error("config not reloaded: %s", e)
                 self.bus.publish("config.error", {"error": str(e)})
@@ -838,6 +885,7 @@ class Hub:
     async def _apply(self) -> None:
         if not self.store.changed_on_disk():
             self.config_error = None  # Norn runs what the file says: an earlier load's error is gone
+            self.locked = False
         await self._build_cameras()
         streams = self.streams()
         try:
@@ -1032,6 +1080,8 @@ class Hub:
         if not trusted_before and self._trusted(camera_id, event.kind):
             self._react(camera_id, event.kind)
             self._notify(camera_id, event.kind)
+        elif by == "camera" and "camera" not in before and not self._trusted(camera_id, event.kind):
+            self._background(self._look_again(camera_id, event.kind), f"alarm-{camera_id}")
         if event.kind not in self.triggers_of(camera_id):
             return
         # The camera records; in a circle that records together, all its cameras do. The hold
@@ -1045,6 +1095,18 @@ class Hub:
             task = self._holds.get(target)
             if task is None or task.done():
                 self._holds[target] = asyncio.create_task(self._hold(target, event.kind))
+
+    async def _look_again(self, camera_id: str, kind: str) -> None:
+        """An alarm Norn's AI was to confirm: if it didn't get to look, the camera's word counts
+        now, for reactions and notifications too."""
+        since = self.cameras[camera_id].alarm_since.get(kind)
+        await asyncio.sleep(NORN_LOOK_GRACE + 0.5)
+        camera = self.cameras.get(camera_id)
+        if camera is None or since is None or camera.alarm_since.get(kind) != since:
+            return  # over, or another alarm
+        if camera.norn_looked < since and self._trusted(camera_id, kind):
+            self._react(camera_id, kind)
+            self._notify(camera_id, kind)
 
     def _trusted(self, camera_id: str, kind: str) -> set[str]:
         """Who detects `kind` on the camera, of those that count: all of them, except the
@@ -1483,7 +1545,12 @@ class Hub:
             cls, options = driver_options(cfg)
         except ConfigError as e:
             return Camera(cid, cfg, None, str(e))
-        return Camera(cid, cfg, cls(cid, options, self._driver_event))
+        try:
+            driver = cls(cid, options, self._driver_event)
+        except Exception as e:  # an address httpx refuses, say: this camera's error, not Norn's end
+            log.warning("%s: %s", cid, e)
+            return Camera(cid, cfg, None, str(e) or type(e).__name__)
+        return Camera(cid, cfg, driver)
 
     def _driver_event(self, type_: str, data: dict[str, Any]) -> None:
         """An event from a driver, for the bus. New streams (a camera that was offline when Norn
@@ -1510,7 +1577,8 @@ class Hub:
         while True:
             await asyncio.sleep(2)
             try:
-                if self.store.changed_on_disk():
+                # A missing file is an editor replacing it; a broken one waits for its next edit.
+                if self.store.changed_on_disk() and self.store.mtime() not in (None, self._broken):
                     await self.reload()
             except Exception:
                 log.exception("reloading the config")

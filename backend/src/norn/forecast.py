@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .config import Config
-from .recordings import KEPT, Recording
+from .recordings import FOREVER_DAYS, KEPT, Recording
 
 DAY = 86400
 WINDOW = timedelta(days=7)
@@ -177,4 +177,4 @@ def forecast(
 def history(retention_days: int) -> timedelta:
     """How far back the forecast needs recordings: the week it measures, and everything that
     still expires (it is all younger than the retention time)."""
-    return max(WINDOW, timedelta(days=retention_days))
+    return max(WINDOW, timedelta(days=min(retention_days, FOREVER_DAYS)))

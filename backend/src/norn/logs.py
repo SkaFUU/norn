@@ -15,15 +15,20 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from .secrets import QUERY_SECRET
+
 FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 # Up to the last @ before the path: a password may hold a raw @ (rtsp://admin:p@ss@host).
 CREDENTIALS = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*://)[^/\s]+@", re.IGNORECASE)
+# Norn's own sign-in: the session cookie and API tokens (debug lines show request headers).
+SESSION = re.compile(r"(norn_session=|bearer\s+)[^\s;'\",]+", re.IGNORECASE)
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
 def scrub(text: str) -> str:
     """rtsp://admin:secret@host -> rtsp://***@host"""
-    return CREDENTIALS.sub(r"\g<scheme>***@", text)
+    text = CREDENTIALS.sub(r"\g<scheme>***@", text)
+    return SESSION.sub(r"\g<1>***", QUERY_SECRET.sub(r"\g<1>***", text))
 
 
 class Scrub(logging.Filter):

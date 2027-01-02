@@ -94,6 +94,22 @@ def test_parse_hikvision_alerts() -> None:
     assert alerts == [("person", True)]
 
 
+def test_hikvision_alerts_of_other_inputs() -> None:
+    def alert(ids: str) -> str:
+        return (
+            f"<EventNotificationAlert>{ids}<eventType>VMD</eventType><eventState>active</eventState>"
+            "</EventNotificationAlert>"
+        )
+
+    def counts(ids: str, channel: int) -> bool:
+        return parse_alerts(alert(ids), channel)[0] == [("motion", True)]
+
+    assert counts("<channelID>3</channelID>", 3) and not counts("<channelID>1</channelID>", 3)
+    assert counts("<channelID>35</channelID>", 3)  # an NVR's third network camera
+    assert counts("<dynChannelID>3</dynChannelID>", 3)
+    assert counts("", 3) and counts("<channelID>0</channelID>", 1)  # says nothing: as before
+
+
 def test_schedule_windows() -> None:
     from datetime import datetime
 

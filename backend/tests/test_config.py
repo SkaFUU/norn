@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -311,3 +312,36 @@ def test_default_patrol_stays_out(tmp_path: Path) -> None:
     store.load()
     store.put_camera("a", CameraConfig(name="A", driver="demo", patrol=Patrol()))
     assert "patrol" not in store.dump()
+
+
+def test_an_edit_while_loading_counts_as_a_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("cameras: {}\n")
+    store = ConfigStore(path)
+    read = Path.read_text
+
+    def slow(self: Path, *args: object, **kwargs: object) -> str:
+        text = read(self, *args, **kwargs)  # type: ignore[arg-type]
+        path.write_text("cameras: {a: {name: A, driver: demo}}\n")
+        os.utime(path, ns=(1, 1))
+        return text
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_text", slow)
+        store.load()
+    assert store.config.cameras == {} and store.changed_on_disk()
+    # An editor that removes the file before writing it again: no demo config in between.
+    path.unlink()
+    with pytest.raises(ConfigError):
+        store.load()
+    assert not path.exists()
+
+
+def test_the_file_keeps_its_permissions(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("cameras: {}\n")
+    path.chmod(0o600)
+    store = ConfigStore(path)
+    store.load()
+    store.put_camera("a", CameraConfig(name="A", driver="demo"))
+    assert path.stat().st_mode & 0o777 == 0o600

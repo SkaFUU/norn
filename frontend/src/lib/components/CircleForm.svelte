@@ -38,7 +38,7 @@
 			triggers,
 			together,
 			schedule,
-			detection: initial?.detection ?? null,
+			detection: circle?.detection ?? null,
 			prebuffer_seconds: numberOrNull(prebuffer),
 			clip_seconds: numberOrNull(clip)
 		};

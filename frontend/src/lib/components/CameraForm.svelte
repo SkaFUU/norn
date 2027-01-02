@@ -104,15 +104,15 @@
 			name,
 			driver: driverName,
 			enabled,
-			// What it records is set on its page; it stays as it is.
-			record: initial?.record ?? 'off',
-			auto_update: initial?.auto_update ?? false,
-			picture_seconds: initial?.picture_seconds ?? null,
-			triggers: initial?.triggers ?? null,
-			schedule: initial?.schedule ?? null,
-			detection: initial?.detection ?? null,
-			clip_seconds: initial?.clip_seconds ?? null,
-			prebuffer_seconds: initial?.prebuffer_seconds ?? null,
+			// What it records is set on its page; it stays as it is now.
+			record: camera?.record ?? 'off',
+			auto_update: camera?.auto_update ?? false,
+			picture_seconds: camera?.picture_seconds ?? null,
+			triggers: camera?.triggers ?? null,
+			schedule: camera?.schedule ?? null,
+			detection: camera?.detection ?? null,
+			clip_seconds: camera?.clip_seconds ?? null,
+			prebuffer_seconds: camera?.prebuffer_seconds ?? null,
 			streams,
 			ready_streams: ready
 		};

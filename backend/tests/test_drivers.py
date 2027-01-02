@@ -45,6 +45,9 @@ def test_hikvision_xml() -> None:
 
 
 def test_onvif_helpers() -> None:
+    assert (
+        value("<t:Uri>rtsp://c/r?channel=1&amp;subtype=1</t:Uri>", "Uri") == "rtsp://c/r?channel=1&subtype=1"
+    )
     xml = '<tt:Profiles token="000" fixed="true"><tt:Name>main</tt:Name></tt:Profiles>'
     assert attributes(xml, "Profiles", "token") == ["000"]
     assert value(xml, "Name") == "main"

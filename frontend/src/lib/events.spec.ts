@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Recording } from './api';
-import { groupEvents, heatMap, videoLength } from './events';
+import { eventsByDay, groupEvents, heatMap, videoLength } from './events';
 
 function clip(camera: string, start: string, seconds = 50, trigger = 'person', pinned = false) {
 	const day = start.slice(0, 10);
@@ -62,7 +62,42 @@ describe('groupEvents', () => {
 	});
 });
 
+describe('eventsByDay', () => {
+	it('has each day once, also when clips of two cameras cross midnight', () => {
+		const days = eventsByDay(
+			groupEvents([
+				clip('a', '2026-11-18T12:00:00'),
+				clip('garden', '2026-11-17T23:59:50', 60), // ends after the door's
+				clip('door', '2026-11-18T00:00:05', 20),
+				clip('a', '2026-11-17T12:00:00')
+			])
+		);
+		expect(days.map(([day, events]) => [day, events.length])).toEqual([
+			['2026-11-18', 2],
+			['2026-11-17', 2]
+		]);
+	});
+});
+
 describe('heatMap', () => {
+	it('has no square twice on the day summer time starts', () => {
+		const zone = process.env.TZ;
+		process.env.TZ = 'Europe/Berlin';
+		try {
+			const now = new Date('2027-03-28T17:30:00').getTime();
+			for (const days of [1, 3, 7]) {
+				const { starts } = heatMap([], [], now, days);
+				expect(new Set(starts).size).toBe(starts.length);
+				expect(starts).toEqual([...starts].sort((a, b) => a - b));
+			}
+			const early = clip('a', '2027-03-28T01:30:00');
+			expect(heatMap([early], ['a'], now).max).toBe(1);
+		} finally {
+			if (zone === undefined) delete process.env.TZ;
+			else process.env.TZ = zone;
+		}
+	});
+
 	it('counts clips per camera and hour up to now', () => {
 		const now = new Date('2026-11-18T20:40:00').getTime();
 		const map = heatMap(

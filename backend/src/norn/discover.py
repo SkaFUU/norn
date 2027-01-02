@@ -229,6 +229,10 @@ async def check_host(
     host = host.strip()
     if not HOST.fullmatch(host):
         raise ValueError("an IP address or host name, like 192.168.1.20")
+    try:
+        httpx.URL(f"http://{host}/")
+    except httpx.InvalidURL as e:  # 1.2.3.999
+        raise ValueError(f"{host} is not an address: {e}") from e
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=transport) as client:
 
         async def ask(method: str, url: str, **kwargs: Any) -> httpx.Response | None:

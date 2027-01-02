@@ -83,9 +83,10 @@
 			}
 			// A new clip; the files of a continuous recording don't show here.
 			if (
-				event.type === 'recording.finished' &&
-				event.data.camera === cameraId &&
-				event.data.trigger !== 'continuous'
+				event.type === 'reconnected' ||
+				(event.type === 'recording.finished' &&
+					event.data.camera === cameraId &&
+					event.data.trigger !== 'continuous')
 			)
 				load(cameraId, rangeMs);
 		});

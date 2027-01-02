@@ -25,7 +25,8 @@ export class SettingsForm {
 				});
 		load();
 		const off = store.on((e) => {
-			if (['settings.changed', 'cameras.changed', 'away.changed'].includes(e.type) && !this.dirty) {
+			const changes = ['settings.changed', 'cameras.changed', 'away.changed', 'reconnected'];
+			if (changes.includes(e.type) && !this.dirty) {
 				// Edits made while this loads win.
 				api
 					.settings()

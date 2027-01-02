@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.14.1 — 2027-01-02
+
+- Reolink: older cameras without AI (RLC-410, RLC-420) no longer show as offline while their video
+  runs, and their controls load. Norn now talks to them only over Reolink's app protocol; their
+  web server is too slow for the rest.
+- Live page: smooth tiles for cameras with AAC sound. WebRTC now takes over there from the instant
+  start (MSE), on which some cameras' small streams stalled at every keyframe.
+- Live video: the spinner no longer stays over a video that plays, and a recording that starts no
+  longer covers the live video with a still.
+
+Security (only with sign-in on, unless noted):
+
+- A config.yaml with a mistake in it no longer turns sign-in off when Norn starts: its users still
+  count, and if they can't be read, the API stays closed until the file is fixed.
+- A viewer could read the log, the list of users and the network scan, which are for admins.
+- Guessing passwords is slowed down also when many guesses come at once, and at the password change.
+- Live video over HTTP (`live.mp4`, stills) ends when the access it was opened with does.
+- Passwords in the query of a camera's address (`?user=…&password=…`) are hidden in the app and the
+  log, also with sign-in off; session cookies and API tokens stay out of the debug log.
+- Notifications can't be sent to other addresses than the browsers' push services.
+
+Cameras:
+
+- One camera with an address Norn can't use (like `192.168.1.20:8080`, or a port over 65535) no
+  longer stops Norn from starting, or the list of cameras: that camera shows the error.
+- Reolink: a firmware upload that breaks off is never sent a second time by itself; the ports an
+  update turns off are found also when the camera restarts late; no false motion after a lost
+  connection.
+- ONVIF: stream addresses with `&` in them (the small stream of Dahua-like cameras), and image
+  settings with the camera's own range.
+- Axis and Dahua: pan, tilt and zoom appear also when the camera was offline while Norn started.
+- Hikvision: with several inputs of one NVR, motion on one no longer counts for all.
+- Following people also works when they are only a little off the centre.
+- While a camera installs firmware, its connection settings can't be changed.
+
+Recording and config.yaml:
+
+- Video and recording come back when go2rtc couldn't start for a moment (a full disk, say). Before,
+  they stayed off until Norn restarted.
+- Continuous recording goes on 2 seconds after a dropout, not up to a minute after many of them.
+- Two clips right after each other could share a file, and the second one lost its beginning.
+- Deleting old recordings to keep disk space free no longer pauses for an hour by mistake.
+- An edit to config.yaml saved while Norn reads it isn't missed (and overwritten) any more; the
+  file keeps its permissions; a mistake in it is reported once, not every 2 seconds.
+- Two changes to a camera at the same time both stay.
+- With "Norn must confirm" and no stills for Norn's AI to look at, notifications and reactions come
+  too, not only the recording.
+
+App:
+
+- Recordings: the page failed to open when clips of two cameras crossed midnight.
+- Turning sign-in on no longer signs the new admin out at once, and removing the last user no longer
+  ends on a sign-in page.
+- A camera's recording settings save only what was changed, so they don't undo another device's.
+- After Norn restarts or a laptop wakes up, lists, switches and the log catch up by themselves.
+- A switch of a circle goes back when the change failed; the heat map is right on the day summer time
+  starts; copying an API token works over plain HTTP; viewers no longer see the Away settings they
+  can't save; the Connect panel's examples show where the API token goes when sign-in is on.
+
 ## 0.14.0 — 2026-12-27
 
 - Recordings play with Norn's own controls, and at double speed. Choose another speed (0.5× to 8×) in

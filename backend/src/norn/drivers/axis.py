@@ -14,6 +14,7 @@ Tested against the documented API, not yet against a real camera.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import Any
 
@@ -67,14 +68,15 @@ class AxisDriver(Driver):
             auth=httpx.DigestAuth(o.username, o.password),
             timeout=8,
         )
-        self.has_ptz = False
+        self.has_ptz: bool | None = None  # None: not known yet
 
     async def start(self) -> None:
-        try:
-            params = await self._params("Properties.PTZ")
-            self.has_ptz = params.get("root.Properties.PTZ.PTZ") == "yes"
-        except DriverError:
-            self.has_ptz = False
+        with contextlib.suppress(DriverError):  # offline: info() asks again
+            await self._find_ptz()
+
+    async def _find_ptz(self) -> None:
+        params = await self._params("Properties.PTZ")
+        self.has_ptz = params.get("root.Properties.PTZ.PTZ") == "yes"
 
     async def stop(self) -> None:
         await self.client.aclose()
@@ -119,6 +121,11 @@ class AxisDriver(Driver):
             props = response.json().get("data", {}).get("propertyList", {})
         except (DriverError, ValueError) as e:
             return DeviceInfo(online=False, error=str(e))
+        if self.has_ptz is None:  # offline at start
+            try:
+                await self._find_ptz()
+            except DriverError:
+                self.has_ptz = False
         return DeviceInfo(
             manufacturer=props.get("Brand") or "Axis",
             model=props.get("ProdNbr") or props.get("ProdShortName"),

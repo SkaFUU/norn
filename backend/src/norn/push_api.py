@@ -8,6 +8,7 @@ other people's devices (and the rules) are for admins.
 from __future__ import annotations
 
 import base64
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -69,11 +70,13 @@ PUSH_SERVICES = (
 
 def push_endpoint(url: str) -> str:
     """A push service's address: https, at one of the browsers' push services."""
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
-    known = any(host == s or (s.startswith(".") and host.endswith(s)) for s in PUSH_SERVICES)
-    if parts.scheme != "https" or not known or parts.port not in (None, 443):
-        raise HTTPException(422, "not a push service's address")
+    refused = HTTPException(422, "not a push service's address")
+    # Only plain characters: clients read a backslash or a user name in an address differently.
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:443)?(/[!-\[\]-~]*)?", url):
+        raise refused
+    host = (urlsplit(url).hostname or "").lower()
+    if not any(host == s or (s.startswith(".") and host.endswith(s)) for s in PUSH_SERVICES):
+        raise refused
     return url
 
 

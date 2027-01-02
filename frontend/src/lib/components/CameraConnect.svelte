@@ -2,6 +2,7 @@
 	// How other software watches and steers this camera through Norn: one connection to the
 	// camera, no camera password. With a Home Assistant setup to copy.
 	import type { Camera, Control } from '../api';
+	import { copyText } from '../clipboard';
 	import { store } from '../state.svelte';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Check from '@lucide/svelte/icons/check';
@@ -57,35 +58,41 @@
 		{ label: 'Full-size snapshot', value: `${api}/snapshot` }
 	]);
 
+	// With sign-in on, requests need an API token.
+	const bearer = 'Authorization: Bearer TOKEN';
+	const curl = $derived(signIn ? `curl -H '${bearer}'` : 'curl');
+	const yamlHeaders = (indent: string) =>
+		signIn ? [`${indent}headers:`, `${indent}  authorization: Bearer TOKEN`] : [];
+
 	const control = $derived([
 		{
 			label: 'Record a clip',
-			value: `curl -X POST ${api}/record -H 'Content-Type: application/json' -d '{"trigger": "home-assistant"}'`
+			value: `${curl} -X POST ${api}/record -H 'Content-Type: application/json' -d '{"trigger": "home-assistant"}'`
 		},
-		{ label: 'Stop the clip', value: `curl -X DELETE ${api}/record` },
+		{ label: 'Stop the clip', value: `${curl} -X DELETE ${api}/record` },
 		...presets.map(([id, p]) => ({
 			label: `Go to “${p.name}”`,
-			value: `curl -X POST ${api}/presets/${id}/goto`
+			value: `${curl} -X POST ${api}/presets/${id}/goto`
 		})),
 		...(ptz
 			? [
 					{
 						label: 'Turn (pan, tilt and zoom from −1 to 1; stops by itself)',
-						value: `curl -X POST ${api}/ptz -H 'Content-Type: application/json' -d '{"action": "move", "pan": 0.5}'`
+						value: `${curl} -X POST ${api}/ptz -H 'Content-Type: application/json' -d '{"action": "move", "pan": 0.5}'`
 					}
 				]
 			: []),
 		...settable.map((c) => ({
 			label: `${c.label}${c.options?.length ? ` (${c.options.map((o) => o.value).join(', ')})` : c.kind === 'range' ? ` (${c.min} to ${c.max})` : ''}`,
-			value: `curl -X POST ${api}/controls/${c.id} -H 'Content-Type: application/json' -d '{"value": ${JSON.stringify(c.value ?? null)}}'`
+			value: `${curl} -X POST ${api}/controls/${c.id} -H 'Content-Type: application/json' -d '{"value": ${JSON.stringify(c.value ?? null)}}'`
 		})),
 		...buttons.map((c) => ({
 			label: c.label,
-			value: `curl -X POST ${api}/controls/${c.id} -H 'Content-Type: application/json' -d '{}'`
+			value: `${curl} -X POST ${api}/controls/${c.id} -H 'Content-Type: application/json' -d '{}'`
 		})),
 		{
 			label: 'Its state: recording, what it detects now (events.active), …',
-			value: `curl ${api}`
+			value: `${curl} ${api}`
 		}
 	]);
 
@@ -97,20 +104,24 @@
 			'    method: post',
 			'    content_type: application/json',
 			`    payload: '{"trigger": "home-assistant"}'`,
+			...yamlHeaders('    '),
 			`  ${slug}_stop:`,
 			`    url: ${api}/record`,
 			'    method: delete',
+			...yamlHeaders('    '),
 			...(presets.length
 				? [
 						`  ${slug}_preset: # data: {preset: ${presets.map(([id]) => id).join(' | ')}}`,
 						`    url: "${api}/presets/{{ preset }}/goto"`,
-						'    method: post'
+						'    method: post',
+						...yamlHeaders('    ')
 					]
 				: []),
 			'',
 			'rest:',
 			`  - resource: ${api}`,
 			'    scan_interval: 5',
+			...yamlHeaders('    '),
 			'    binary_sensor:',
 			`      - name: ${JSON.stringify(`${camera.name} recording`)}`,
 			'        value_template: "{{ value_json.recording is not none }}"',
@@ -125,17 +136,7 @@
 
 	let copied = $state('');
 	async function copy(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			// Plain http (not localhost) has no clipboard API: the old way.
-			const area = document.createElement('textarea');
-			area.value = text;
-			document.body.append(area);
-			area.select();
-			document.execCommand('copy');
-			area.remove();
-		}
+		if (!(await copyText(text))) return store.toast('Not copied: select it by hand', 'error');
 		copied = text;
 		setTimeout(() => copied === text && (copied = ''), 1500);
 	}
@@ -212,6 +213,11 @@
 	</button>
 </div>
 <p class="mt-2 text-xs text-muted">
-	Norn has no login: keep it in your home network. All of its API is described at
+	{#if signIn}
+		Sign-in is on: make an API token under Settings → Account and put it in place of
+		<code class="font-mono">TOKEN</code>.
+	{:else}
+		Sign-in is off: keep Norn in your home network.
+	{/if} All of its API is described at
 	<a href="/api/docs" target="_blank" class="text-accent hover:underline">/api/docs</a>.
 </p>

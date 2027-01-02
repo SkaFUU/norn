@@ -363,7 +363,7 @@ class Buffer:
                 process = await asyncio.create_subprocess_exec(*cmd, stderr=asyncio.subprocess.PIPE)
                 self.running = True
                 watcher = asyncio.create_task(self._stop_when_stuck(process))
-                _, stderr = await process.communicate()
+                stderr = await _errors(process)
                 error = f"({process.returncode}) {brief(stderr.decode(errors='replace'))}"
             except OSError as e:  # FFmpeg missing, too many open files, ...
                 error = f"can't start FFmpeg: {e}"
@@ -467,6 +467,7 @@ class Recorder:
         self._clip_tasks: set[asyncio.Task[None]] = set()  # with clips that are still closing
         self._housekeeping: asyncio.Task[None] | None = None
         self._evict_paused_until = 0.0
+        self._futile = 0  # evictions in a row that freed no space
         self._config = Config()
         self.preset_of: Callable[[str], str | None] = lambda camera: None  # its Norn preset now
 
@@ -623,11 +624,15 @@ class Recorder:
             clip.events.add(trigger)
             clip.by.setdefault(trigger, set()).update(by)
             return clip
-        now = datetime.now().replace(microsecond=0)
+        # From the timestamp, not by local arithmetic: that is an hour off around a clock change.
+        now = datetime.fromtimestamp(int(time.time()))
         buffer = self._buffers.get(camera)
         before = self.prebuffer_now(camera)
-        start = now - timedelta(seconds=before)
+        start = datetime.fromtimestamp(now.timestamp() - before)
         path = self.temp.file_path(camera, start, trigger)
+        # A clip that is still closing may have the same name (both began with the buffer's start).
+        while (clip and clip.path == path) or any(path.with_suffix(s).exists() for s in (".ts", *SUFFIXES)):
+            path = _later(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         clip = Clip(
             camera=camera,
@@ -692,7 +697,7 @@ class Recorder:
             clip.process = await asyncio.create_subprocess_exec(*cmd, stderr=asyncio.subprocess.PIPE)
             watcher = asyncio.create_task(self._stop_at_end(clip))
             try:
-                _, stderr = await clip.process.communicate()
+                stderr = await _errors(clip.process)
             finally:
                 watcher.cancel()
                 clip.closing = True
@@ -973,9 +978,10 @@ class Recorder:
             log.info("recording %s continuously", camera)
             self.bus.publish("recording.continuous", {"camera": camera, "active": True})
             process = None
+            began = time.monotonic()
             try:
                 process = await asyncio.create_subprocess_exec(*cmd, stderr=asyncio.subprocess.PIPE)
-                _, stderr = await process.communicate()
+                stderr = await _errors(process)
                 error = f"({process.returncode}) {brief(stderr.decode(errors='replace'))}"
             except OSError as e:  # FFmpeg missing, too many open files, ...
                 error = f"can't start FFmpeg: {e}"
@@ -984,6 +990,8 @@ class Recorder:
                     await interrupt(process)
                 self.bus.publish("recording.continuous", {"camera": camera, "active": False})
                 raise
+            if time.monotonic() - began >= 60:  # it worked: not one failure after another
+                delay = 2.0
             log.warning("recording of %s stopped %s; retrying in %.0fs", camera, error, delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
@@ -1101,9 +1109,16 @@ class Recorder:
         if deleted:
             log.warning("deleted %d old recordings to stay within the storage limits", len(deleted))
             self.bus.publish("recording.deleted", {"ids": deleted})
-            if free_before is not None and (disk(self.library.root)["free"] or 0) <= (free_before or 0):
-                # Deleting freed nothing: snapshots, a recycle bin on a NAS, another program.
-                # Going on would delete everything; stop for an hour.
+            if free_before is None or (disk(self.library.root)["free"] or 0) > free_before:
+                self._futile = 0
+                return
+            # Deleting a little can be outweighed by what the cameras write meanwhile: only a lot,
+            # or several times in a row, says that it frees nothing.
+            self._futile += 1
+            if self._futile >= 3 or min_free - free_before >= 1e9:
+                self._futile = 0
+                # Snapshots, a recycle bin on a NAS, another program. Going on would delete
+                # everything; stop for an hour.
                 self._evict_paused_until = time.time() + 3600
                 log.error(
                     "deleting recordings doesn't free disk space (snapshots or a recycle bin?); "
@@ -1159,6 +1174,19 @@ def _id(path: Path) -> str:
     return f"{path.parent.parent.name}/{path.parent.name}/{path.name}"
 
 
+async def _errors(process: asyncio.subprocess.Process, keep: int = 20_000) -> bytes:
+    """Wait for FFmpeg to end; the start and the end of what it wrote to stderr. Not all of it: it
+    runs for weeks, and a camera with broken sound gives an error per packet."""
+    assert process.stderr
+    head = tail = b""
+    while chunk := await process.stderr.read(65536):
+        if len(head) < keep:
+            head, chunk = head + chunk[: keep - len(head)], chunk[keep - len(head) :]
+        tail = (tail + chunk)[-keep:]
+    await process.wait()
+    return head + tail
+
+
 def _append(piece: Path, joined: Path) -> None:
     with piece.open("rb") as source, joined.open("ab") as out:
         shutil.copyfileobj(source, out)
@@ -1168,10 +1196,15 @@ def _unused(target: Path) -> Path:
     """`target`, else the same name a second later (and so on), so a move never overwrites a
     recording: in the hour after the clocks go back, names repeat."""
     while any(target.with_suffix(s).exists() for s in SUFFIXES):
-        when, _, rest = target.name.partition("_")
-        later = datetime.strptime(when, "%H-%M-%S") + timedelta(seconds=1)
-        target = target.with_name(f"{later:%H-%M-%S}_{rest}")
+        target = _later(target)
     return target
+
+
+def _later(path: Path) -> Path:
+    """The name a second later."""
+    when, _, rest = path.name.partition("_")
+    later = datetime.strptime(when, "%H-%M-%S") + timedelta(seconds=1)
+    return path.with_name(f"{later:%H-%M-%S}_{rest}")
 
 
 def _move(source: Path, target: Path) -> None:

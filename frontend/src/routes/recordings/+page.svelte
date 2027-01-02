@@ -9,7 +9,7 @@
 	import { store } from '#lib/state.svelte.js';
 	import { RecordingList } from '#lib/recordings.svelte.js';
 	import { formatDay, localDay, triggerLabel } from '#lib/format.js';
-	import { groupEvents, heatMap, type ClipEvent } from '#lib/events.js';
+	import { eventsByDay, groupEvents, heatMap, type ClipEvent } from '#lib/events.js';
 	import { readRecentDays, writeRecentDays, type RecentDays } from '#lib/periods.js';
 	import RecordingTile from '#lib/components/RecordingTile.svelte';
 	import RecordingDialog from '#lib/components/RecordingDialog.svelte';
@@ -113,8 +113,8 @@
 		// New recordings come in all the time: reload at most every 10 seconds.
 		const kinds =
 			view === 'pictures'
-				? ['recording.picture', 'recording.deleted']
-				: ['recording.finished', 'recording.deleted', 'recording.continuous'];
+				? ['recording.picture', 'recording.deleted', 'reconnected']
+				: ['recording.finished', 'recording.deleted', 'recording.continuous', 'reconnected'];
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const off = store.on((e) => {
 			if (!kinds.includes(e.type)) return;
@@ -147,15 +147,7 @@
 	});
 	const clips = $derived(trigger ? items.filter((r) => r.trigger === trigger) : items);
 	const events = $derived(tab === 'events' ? groupEvents(clips) : []);
-	const eventDays = $derived.by(() => {
-		const days: [string, ClipEvent[]][] = [];
-		for (const e of events) {
-			const last = days.at(-1);
-			if (last?.[0] === e.day) last[1].push(e);
-			else days.push([e.day, [e]]);
-		}
-		return days;
-	});
+	const eventDays = $derived(eventsByDay(events));
 	let now = $state(Date.now());
 	$effect(() => {
 		const timer = setInterval(() => (now = Date.now()), 60_000);

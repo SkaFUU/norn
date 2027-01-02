@@ -36,13 +36,14 @@ STEM = re.compile(r"(\d{2})-(\d{2})-(\d{2})_([a-z0-9-]{1,32})")
 TRIGGER = re.compile(r"[a-z0-9-]{1,32}")
 OBJECTS = ".objects.json"  # a clip's boxes: [{"at": seconds into the video, "objects": [...]}]
 SUFFIXES = (".mp4", ".jpg", ".json", OBJECTS)
+FOREVER_DAYS = 36500  # a longer retention counts as this: dates end at the year 9999
 KEPT = frozenset({"manual"})  # triggers whose recordings never expire
 
 
 def expires(start: datetime, trigger: str, retention_days: int) -> datetime | None:
     if retention_days <= 0 or trigger in KEPT:
         return None
-    return start + timedelta(days=retention_days)
+    return start + timedelta(days=min(retention_days, FOREVER_DAYS))
 
 
 @dataclass(frozen=True)
@@ -225,7 +226,7 @@ class Library:
             return []
         now = now or datetime.now()
         # Nothing in a day folder newer than this can have expired yet.
-        newest_day = (now - timedelta(days=retention_days)).date().isoformat()
+        newest_day = (now - timedelta(days=min(retention_days, FOREVER_DAYS))).date().isoformat()
         deleted = []
         for camera in self.cameras():
             for day in self.days(camera):

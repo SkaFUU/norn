@@ -13,6 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 SECRET = re.compile(r"pass|secret|token|api_?key", re.IGNORECASE)
 HIDDEN = "•••"
+# Secrets in an address's query, like Reolink's ...?user=admin&password=x.
+QUERY_SECRET = re.compile(r"([?&][^=&#\s]*(?:pass|pwd|token|secret|key)[^=&#\s]*=)[^&\s]+", re.IGNORECASE)
 
 
 def is_secret(key: str) -> bool:
@@ -20,16 +22,19 @@ def is_secret(key: str) -> bool:
 
 
 def hide_url(value: str) -> str:
-    """rtsp://user:password@host/x -> rtsp://user:•••@host/x"""
+    """rtsp://user:password@host/x -> rtsp://user:•••@host/x, and ?password=x -> ?password=•••"""
+    value = QUERY_SECRET.sub(rf"\g<1>{HIDDEN}", value)
     try:
         parts = urlsplit(value)
-    except ValueError:
-        return value
-    if not parts.password:
-        return value
+        password, port = parts.password, parts.port
+    except ValueError:  # not a valid address (a port over 65535): hide all up to the last @
+        return re.sub(r"://\S*@", f"://{HIDDEN}@", value)
+    if not password:
+        # A raw # or ? in the password ends the host part early.
+        return re.sub(r"://[^/\s]*:[^/\s]*@", f"://{HIDDEN}@", value)
     netloc = f"{parts.username}:{HIDDEN}@{parts.hostname or ''}"
-    if parts.port:
-        netloc += f":{parts.port}"
+    if port:
+        netloc += f":{port}"
     return urlunsplit(parts._replace(netloc=netloc))
 
 

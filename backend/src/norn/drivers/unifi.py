@@ -142,9 +142,9 @@ class UnifiDriver(Driver):
         if state and state != "CONNECTED":
             return DeviceInfo(online=False, error=f"Protect reports the camera as {state.lower()}")
         if not self.urls and not self._urls_tried:  # the console or the camera was offline at start
-            self._urls_tried = True  # once: when Protect has none to give, asking again won't help
             with contextlib.suppress(DriverError):
                 await self._load_urls()
+                self._urls_tried = True  # it answered: if it has none to give, asking again won't help
             if self.urls:
                 self.emit("camera.streams", {})
         return DeviceInfo(

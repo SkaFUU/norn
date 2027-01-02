@@ -209,34 +209,50 @@ class Go2rtc:
         while True:
             self.ready.clear()
             log.info("starting go2rtc")
-            async with self._lock:
-                started_with = dict(self._wanted)
-                self.write_config(started_with)
-            self._process = await asyncio.create_subprocess_exec(
-                self.settings.go2rtc_bin,
-                "-config",
-                str(self.config_path),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            logger = asyncio.create_task(self._pipe_log(self._process))
             try:
-                if await self._wait_api():
-                    self.ready.set()
-                    # Catch up on changes that came in while go2rtc was starting.
-                    await self._catch_up(started_with)
-                    self.bus.publish("go2rtc.ready")
-                    delay = 1.0
+                async with self._lock:
+                    started_with = dict(self._wanted)
+                    self.write_config(started_with)
+                self._process = await asyncio.create_subprocess_exec(
+                    self.settings.go2rtc_bin,
+                    "-config",
+                    str(self.config_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+            except OSError as e:  # a full disk, too many open files, the binary being replaced, ...
+                log.error("can't start go2rtc: %s; trying again in %.0fs", e, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+                continue
+            logger = asyncio.create_task(self._pipe_log(self._process))
+            starting = asyncio.create_task(self._started(started_with))
+            try:
                 code = await self._process.wait()
+                if self.ready.is_set():
+                    delay = 1.0
                 log.warning("go2rtc exited with %s; restarting in %.0fs", code, delay)
             except asyncio.CancelledError:
                 await _terminate(self._process)
                 raise
             finally:
                 logger.cancel()
+                starting.cancel()
             self.bus.publish("go2rtc.stopped")
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
+
+    async def _started(self, started_with: Streams) -> None:
+        """Ready as soon as the new go2rtc answers, however long that takes."""
+        while not await self._wait_api():
+            log.warning("go2rtc runs, but doesn't answer yet")
+        self.ready.set()
+        try:
+            # Catch up on changes that came in while go2rtc was starting.
+            await self._catch_up(started_with)
+        except Exception:
+            log.exception("giving go2rtc its streams failed")
+        self.bus.publish("go2rtc.ready")
 
     async def _pipe_log(self, process: asyncio.subprocess.Process) -> None:
         assert process.stdout

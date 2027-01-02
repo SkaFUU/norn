@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from norn.config import CameraConfig, ConfigError
+from norn.drivers.base import Event
 from norn.hub import Hub, reachable
 from norn.settings import Settings
 
@@ -84,5 +85,48 @@ async def test_objects_go_out_in_fractions_of_the_picture(settings: Settings) ->
             [{"kind": "person", "score": 0.67, "box": [0.5, 0.25, 1.0, 1.0], "status": "still"}],
             [],
         ]
+    finally:
+        await hub.stop()
+
+
+async def test_two_preset_edits_at_once_both_stay(settings: Settings) -> None:
+    hub = Hub(settings)
+    await hub.start()
+    try:
+        presets = {i: {"name": i, "slot": i} for i in ("a", "b")}
+        config = CameraConfig.model_validate({"name": "C", "driver": "demo", "presets": presets})
+        await hub.put_camera("c", config)
+        async with hub._lock:  # another change is under way
+            edits = [
+                asyncio.create_task(hub.set_preset_recording("c", i, {"clip_seconds": 42})) for i in presets
+            ]
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*edits)
+        assert [p.clip_seconds for p in hub.config.cameras["c"].presets.values()] == [42, 42]
+        # No change of the connection while firmware is installed.
+        hub.cameras["c"].update = {"state": "running"}
+        with pytest.raises(ConfigError):
+            await hub.put_camera("c", config.model_copy(update={"enabled": False}))
+        await hub.put_camera("c", config.model_copy(update={"name": "D"}))
+    finally:
+        await hub.stop()
+
+
+async def test_a_camera_alarm_norn_cant_look_at_still_notifies(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("norn.hub.NORN_LOOK_GRACE", -0.4)
+    hub = Hub(settings)
+    await hub.start()
+    try:
+        told: list[str] = []
+        trusted = [False]
+        monkeypatch.setattr(hub, "_notify", lambda _camera, kind: told.append(kind))
+        monkeypatch.setattr(hub, "_trusted", lambda _camera, _kind: {"camera"} if trusted[0] else set())
+        hub.on_event("demo", Event(kind="person", active=True))
+        assert told == []
+        trusted[0] = True  # the grace time is over
+        await asyncio.sleep(0.3)
+        assert told == ["person"]
     finally:
         await hub.stop()

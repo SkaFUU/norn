@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 import httpx
@@ -61,3 +62,29 @@ async def test_a_failed_request_is_tried_again(settings: Settings) -> None:
     requests.clear()
     await go2rtc.apply({"a": "rtsp://a", "b": "rtsp://b"})
     assert streams == {"a": "rtsp://a", "b": "rtsp://b"} and requests == ["PUT a"]
+
+
+async def test_go2rtc_starts_again_after_a_failed_start(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full disk for a moment mustn't end the video until Norn restarts."""
+    go2rtc = Go2rtc(replace(settings, go2rtc_mode="managed", go2rtc_bin="sleep"), EventBus())
+    tries: list[int] = []
+    spawned = asyncio.Event()
+
+    def write(_streams: dict[str, str]) -> None:
+        tries.append(1)
+        if len(tries) == 1:
+            raise OSError(28, "No space left on device")
+
+    async def spawn(*_args: object, **_kwargs: object) -> None:
+        spawned.set()
+        raise OSError("still not")
+
+    monkeypatch.setattr(go2rtc, "write_config", write)
+    monkeypatch.setattr("norn.go2rtc.asyncio.create_subprocess_exec", spawn)
+    task = asyncio.create_task(go2rtc._supervise())
+    await asyncio.wait_for(spawned.wait(), 5)
+    await asyncio.sleep(0)
+    assert not task.done()
+    task.cancel()

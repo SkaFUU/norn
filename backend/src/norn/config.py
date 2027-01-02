@@ -702,12 +702,16 @@ class ConfigStore:
         self._yaml.preserve_quotes = True
         self._doc: CommentedMap = CommentedMap()
         self._mtime: int | None = None
+        self._loaded = False
         self.config = Config()
 
     def load(self) -> Config:
-        if not self.path.exists():
+        # Only on the first load: later, a missing file is an editor replacing it.
+        if not self._loaded and not self.path.exists():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(DEFAULT_CONFIG)
+        # Before reading: an edit saved while this loads then counts as a change.
+        mtime = self.mtime()
         try:
             doc = self._yaml.load(self.path.read_text())
         except Exception as e:
@@ -722,11 +726,31 @@ class ConfigStore:
             raise ConfigError(f"{self.path}: {short_error(e)}") from e
         self._doc = doc
         self.config = config
-        self._mtime = self._stat()
+        self._mtime = mtime
+        self._loaded = True
         return config
 
+    def read_users(self) -> dict[str, UserConfig] | None:
+        """The users of a file that `load` refused, so that sign-in stays on. None: it may have
+        users, but they can't be read."""
+        try:
+            text = self.path.read_text()
+        except (OSError, UnicodeError):
+            return None
+        try:
+            doc = self._yaml.load(text)
+        except Exception:  # not YAML: does it look as if it had users?
+            lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+            return None if re.search(r"\busers[\"']?\s*:", "\n".join(lines)) else {}
+        if not isinstance(doc, CommentedMap) or not doc.get("users"):
+            return {}
+        try:
+            return {str(k): UserConfig.model_validate(v) for k, v in _plain(doc["users"]).items()}
+        except (ValidationError, AttributeError):
+            return None
+
     def changed_on_disk(self) -> bool:
-        return self._stat() != self._mtime
+        return self.mtime() != self._mtime
 
     def put_camera(self, camera_id: str, camera: CameraConfig) -> Config:
         data = camera.model_dump(exclude_defaults=True, by_alias=True)
@@ -855,13 +879,18 @@ class ConfigStore:
         except ValidationError as e:
             raise ConfigError(short_error(e)) from e
         tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(self.dump())
+        text = self.dump()
+        tmp.unlink(missing_ok=True)
+        tmp.touch()
+        with contextlib.suppress(OSError):  # the file keeps who may read it: it holds passwords
+            tmp.chmod(self.path.stat().st_mode & 0o777)
+        tmp.write_text(text)
         os.replace(tmp, self.path)
         self.config = config
-        self._mtime = self._stat()
+        self._mtime = self.mtime()
         return config
 
-    def _stat(self) -> int | None:
+    def mtime(self) -> int | None:
         try:
             return self.path.stat().st_mtime_ns
         except FileNotFoundError:

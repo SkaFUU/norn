@@ -12,9 +12,10 @@ import httpx
 import pytest
 
 from norn.drivers import DRIVERS
-from norn.drivers.base import Capability, PtzCommand
+from norn.drivers.base import Capability, DriverError, PtzCommand
 from norn.drivers.tapo import find
 from norn.drivers.unifi import go2rtc_url
+from norn.onvif import Profile
 
 
 def make(driver: str, **options: object):
@@ -351,3 +352,56 @@ async def test_foscam_infrared(
     assert seen[-1].url.path == path
     assert dict(seen[-1].url.params) == dict([param])
     assert {c.id: c.value for c in await d.controls()}["infrared"] == "0"
+
+
+@pytest.mark.parametrize("name", ["axis", "dahua"])
+async def test_ptz_is_found_once_the_camera_is_back(name: str) -> None:
+    d = make(name, host="10.0.0.9", password="p")
+    online = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not online:
+            raise httpx.ConnectError("no route")
+        if request.url.path.endswith("basicdeviceinfo.cgi"):
+            return httpx.Response(200, json={"data": {"propertyList": {}}})
+        return httpx.Response(200, text="root.Properties.PTZ.PTZ=yes\n")
+
+    mock(d, "http://10.0.0.9/", handler)
+    await d.start()
+    assert not (await d.info()).online and Capability.PTZ not in d.capabilities()
+    online = True
+    assert (await d.info()).online and Capability.PTZ in d.capabilities()
+
+
+async def test_dahua_stops_the_zoom_even_if_pan_and_tilt_refuse() -> None:
+    d = make("dahua", host="10.0.0.9", password="p")
+    d.has_ptz = True
+    codes: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        codes.append(request.url.params["code"])
+        return httpx.Response(200, text="Error" if codes[-1] == "Up" else "OK")
+
+    mock(d, "http://10.0.0.9/", handler)
+    with pytest.raises(DriverError):
+        await d.ptz(PtzCommand(action="stop"))
+    assert codes == ["Up", "ZoomTele"]
+
+
+async def test_onvif_image_ranges_come_from_the_camera(monkeypatch: pytest.MonkeyPatch) -> None:
+    d = make("onvif", host="10.0.0.9", password="p")
+    d.profiles = [Profile("t", "", "H264", None, None, "src", False)]
+    d.client.services["imaging"] = "http://10.0.0.9/imaging"
+    answers = {
+        "GetImagingSettings": "<t:Brightness>90</t:Brightness><t:Contrast>0.5</t:Contrast>",
+        "GetOptions": "<i:Brightness><t:Min>0</t:Min><t:Max>255</t:Max></i:Brightness>"
+        "<i:Contrast><t:Min>0</t:Min><t:Max>1</t:Max></i:Contrast>",
+    }
+
+    async def call(service: str, body: str, auth: bool = True) -> str:
+        return next(xml for name, xml in answers.items() if name in body)
+
+    monkeypatch.setattr(d.client, "call", call)
+    found = {c.id: (c.value, c.min, c.max, c.step) for c in await d.controls()}
+    assert found == {"brightness": (90, 0, 255, 1), "contrast": (0.5, 0, 1, 0.01)}
+    await d.stop()

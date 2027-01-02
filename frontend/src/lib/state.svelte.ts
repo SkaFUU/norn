@@ -113,25 +113,47 @@ class Store {
 	signedIn(user: { name: string; role: 'admin' | 'viewer' }) {
 		this.auth = { enabled: true, user };
 		this.refresh();
-		if (!this.#socket) this.#connect();
+		// A new event stream: the server closes one that was opened before signing in.
+		this.#disconnect();
+		this.#connect();
 	}
 
 	async signOut() {
 		await api.logout().catch(() => null);
-		this.#forget();
-		this.auth = { enabled: true, user: null };
+		await this.#ended();
 	}
 
-	#lostSession() {
-		if (this.signedOut) return;
+	#ending = false;
+	async #lostSession() {
+		if (this.signedOut || this.#ending) return;
+		this.#ending = true;
+		await this.#ended();
+		this.#ending = false;
+	}
+
+	/** This access is over: the sign-in page, unless sign-in is off now (the last user is gone) or
+	 * someone signed in here meanwhile. */
+	async #ended() {
 		this.#forget();
-		this.auth = { enabled: true, user: null };
+		this.auth = await api.auth().catch(() => ({ enabled: true, user: null }));
+		if (this.signedOut) return;
+		this.refresh();
+		this.#disconnect();
+		this.#connect();
+	}
+
+	#disconnect() {
+		clearTimeout(this.#reconnect);
+		const socket = this.#socket;
+		this.#socket = null; // first: then its onclose knows it was on purpose
+		socket?.close();
+		this.connected = false;
 	}
 
 	/** Nothing of this user's stays in the browser for the next one. */
 	#forget() {
-		this.#socket?.close();
-		this.#socket = null;
+		this.#disconnect();
+		this.#refreshes++; // an answer still on its way is this user's
 		this.cameras = [];
 		this.circles = [];
 		this.info = null;
@@ -215,6 +237,8 @@ class Store {
 	}
 
 	#socket: WebSocket | null = null;
+	#reconnect: ReturnType<typeof setTimeout> | undefined;
+	#wasConnected = false;
 
 	#connect() {
 		if (this.signedOut) return;
@@ -227,6 +251,12 @@ class Store {
 			this.connected = true;
 			this.#retry = 1000;
 			this.refresh(); // catch up on what happened while disconnected
+			if (this.#wasConnected) {
+				for (const id of Object.keys(this.controls)) this.loadControls(id);
+				const event: NornEvent = { type: 'reconnected', time: Date.now() / 1000, data: {} };
+				for (const listener of this.#listeners) listener(event);
+			}
+			this.#wasConnected = true;
 		};
 		socket.onmessage = (message) => {
 			const event = JSON.parse(message.data) as NornEvent;
@@ -259,17 +289,19 @@ class Store {
 			for (const listener of this.#listeners) listener(event);
 		};
 		socket.onclose = (e) => {
+			if (this.#socket !== socket) return; // closed on purpose
 			this.connected = false;
-			if (this.#socket !== socket) return; // signed out: closed on purpose
 			this.#socket = null;
 			if (e.code === 4401) return this.#lostSession(); // the session ended
 			// Refused before it opened: a browser only sees that it failed. Signed out meanwhile?
 			if (!opened)
 				api
 					.auth()
-					.then((a) => a.enabled && !a.user && this.#lostSession())
+					.then((a) => {
+						if (a.enabled && !a.user) this.#lostSession();
+					})
 					.catch(() => null);
-			setTimeout(() => this.#connect(), this.#retry);
+			this.#reconnect = setTimeout(() => this.#connect(), this.#retry);
 			this.#retry = Math.min(this.#retry * 2, 15000);
 		};
 	}

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import random
 import time
 from datetime import datetime
@@ -171,8 +172,13 @@ class Pilot:
             return
         self._moved()
         driver = self.hub.get_driver(self.camera_id)
-        pan = max(-1.0, min(1.0, x * 0.8)) if abs(x) >= DEAD_ZONE else 0.0
-        tilt = max(-1.0, min(1.0, -y * 0.8)) if abs(y) >= DEAD_ZONE else 0.0
+
+        def speed(offset: float) -> float:
+            # At least 0.2: drivers with fixed speeds take less as standing still (see sign).
+            return math.copysign(max(0.2, min(1.0, abs(offset) * 0.8)), offset)
+
+        pan = speed(x) if abs(x) >= DEAD_ZONE else 0.0
+        tilt = speed(-y) if abs(y) >= DEAD_ZONE else 0.0
         try:
             await driver.ptz(PtzCommand(action="move", pan=pan, tilt=tilt))
             await asyncio.sleep(NUDGE_SECONDS)

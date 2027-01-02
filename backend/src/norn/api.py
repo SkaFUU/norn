@@ -329,20 +329,24 @@ def create_app(settings: Settings, hub: Hub | None = None) -> FastAPI:
     @api.put("/cameras/{camera_id}")
     async def update_camera(camera_id: str, body: CameraBody) -> dict[str, Any]:
         camera_or_404(camera_id)
-        data = body.model_dump()
-        # What the body leaves out (null) of the pan/tilt setup stays as it is: forms that edit
-        # other things don't send it.
-        current = hub.cameras[camera_id].config
-        keep = current.model_dump(
-            include={"presets", "patrol", "reactions", "follow", "default_preset", "ready_streams"},
-            by_alias=True,
-        )
-        data |= {key: value for key, value in keep.items() if data.get(key) is None}
-        # Passwords the form didn't send (it never gets them) stay as they are.
-        options = {k: v for k, v in data.items() if k not in CameraConfig.model_fields}
-        data |= keep_secrets(options, current.options)
+
+        def change(current: CameraConfig | None) -> CameraConfig:
+            if current is None:  # removed meanwhile
+                raise HTTPException(404, f"no camera {camera_id!r}")
+            data = body.model_dump()
+            # What the body leaves out (null) of the pan/tilt setup stays as it is: forms that edit
+            # other things don't send it.
+            keep = current.model_dump(
+                include={"presets", "patrol", "reactions", "follow", "default_preset", "ready_streams"},
+                by_alias=True,
+            )
+            data |= {key: value for key, value in keep.items() if data.get(key) is None}
+            # Passwords the form didn't send (it never gets them) stay as they are.
+            options = {k: v for k, v in data.items() if k not in CameraConfig.model_fields}
+            return camera_config(data | keep_secrets(options, current.options))
+
         try:
-            await hub.put_camera(camera_id, camera_config(data))
+            await hub.change_camera(camera_id, change)
         except ConfigError as e:
             raise HTTPException(422, str(e)) from e
         return hub.camera_json(camera_id)

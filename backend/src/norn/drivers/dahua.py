@@ -71,14 +71,15 @@ class DahuaDriver(Driver):
             auth=httpx.DigestAuth(o.username, o.password),
             timeout=8,
         )
-        self.has_ptz = False
+        self.has_ptz: bool | None = None  # None: not known yet
 
     async def start(self) -> None:
-        try:
-            await self._get("ptz.cgi", action="getStatus", channel=self.options.channel)
-            self.has_ptz = True
-        except DriverError:
-            self.has_ptz = False
+        with contextlib.suppress(DriverError):  # offline, or without PTZ: info() asks again
+            await self._find_ptz()
+
+    async def _find_ptz(self) -> None:
+        await self._get("ptz.cgi", action="getStatus", channel=self.options.channel)
+        self.has_ptz = True
 
     async def stop(self) -> None:
         await self.client.aclose()
@@ -150,6 +151,11 @@ class DahuaDriver(Driver):
                         raise
         except DriverError as e:
             return DeviceInfo(online=False, error=str(e))
+        if self.has_ptz is None:  # the camera answers, so an error now means it has none
+            try:
+                await self._find_ptz()
+            except DriverError:
+                self.has_ptz = False
         version = values.get("version", "")
         firmware, _, build = version.partition(",build:")
         return DeviceInfo(
@@ -275,8 +281,16 @@ class DahuaDriver(Driver):
             )
             return
         if command.action == "stop":
+            error = None
             for code in ("Up", "ZoomTele"):  # stopping any one direction stops the motor
-                await self._get("ptz.cgi", action="stop", channel=channel, code=code, arg1=0, arg2=0, arg3=0)
+                try:
+                    await self._get(
+                        "ptz.cgi", action="stop", channel=channel, code=code, arg1=0, arg2=0, arg3=0
+                    )
+                except DriverError as e:  # the zoom must stop even if pan and tilt didn't
+                    error = error or e
+            if error:
+                raise error
             return
         if command.zoom and not (command.pan or command.tilt):
             code = "ZoomTele" if command.zoom > 0 else "ZoomWide"

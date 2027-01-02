@@ -28,7 +28,7 @@ import httpx
 from pydantic import Field
 from reolink_aio.api import Host
 from reolink_aio.baichuan.util import PortType
-from reolink_aio.exceptions import ReolinkError
+from reolink_aio.exceptions import ApiError, ReolinkError
 
 from ..labels import LABELS, REOLINK_AI
 from . import register
@@ -90,7 +90,8 @@ class _Host(Host):
         self._bc_only = value or (self._bc_only and not self._has_ai())
 
     def _has_ai(self) -> bool:
-        # Each bit from the second on is a kind the camera detects (people, vehicles, ...).
+        # The bits from the second on are kinds the camera detects (people, vehicles, ...) and
+        # settings of its AI (sensitivity, delay, tracking): any of them means it has one.
         return self.baichuan.api_version("aitype", CHANNEL) >> 1 > 0
 
 
@@ -198,6 +199,8 @@ class ReolinkDriver(Driver):
                     if was_active and not self.api.baichuan.events_active:
                         # The connection dropped: the states may be stale (motion stuck "on").
                         raise DriverError("lost the event subscription") from None
+                    if not self.api.baichuan.events_active:
+                        continue  # nothing pushed yet: the states may be from before a lost connection
                 was_active = was_active or self.api.baichuan.events_active
                 changed.clear()
                 for kind, active in self._detections().items():
@@ -591,24 +594,34 @@ class ReolinkDriver(Driver):
             "%s: uploading %s (%d bytes); the camera restarts", self.camera_id, file_name, len(package)
         )
 
-        async def upload() -> None:
-            await self.api.baichuan.upload_firmware(package, file_name)
-
-        await self._call(upload)
-        self._connected = False  # the camera restarts
-        self._latest = None
-        if enabled:
-            self._restore = asyncio.create_task(self._restore_ports(enabled))
+        # Once, not through _call: a second upload could hit a camera that is installing the first.
+        refused = False
+        try:
+            async with self._lock:
+                await self._connect()
+                await self.api.baichuan.upload_firmware(package, file_name)
+        except ApiError as e:
+            refused = True
+            raise DriverError(str(e)) from e
+        except ReolinkError as e:  # the connection broke: it may be installing all the same
+            raise DriverError(f"the upload broke off; the camera may still install it: {e}") from e
+        finally:
+            self._connected = False  # the camera restarts
+            self._latest = None
+            if enabled and not refused:
+                self._restore = asyncio.create_task(self._restore_ports(enabled))
 
     async def _restore_ports(self, names: list[str], timeout: float = 900) -> None:
         """After an update: switch the ports that were on before on again, once the camera answers."""
-        deadline = time.monotonic() + timeout
+        start = time.monotonic()
+        restarted = False  # seen offline; else it may still be installing, its ports as before
         await asyncio.sleep(60)  # it is installing and restarting
-        while time.monotonic() < deadline:
+        while time.monotonic() < start + timeout:
             try:
                 ports = await self._call(self.api.baichuan.get_ports)
             except Exception:  # still restarting: refused, timed out, ...
                 self._connected = False
+                restarted = True
                 await asyncio.sleep(20)
                 continue
             try:
@@ -618,5 +631,8 @@ class ReolinkDriver(Driver):
                         await self._call(self.api.baichuan.set_port_enabled, PortType[name], True)
             except Exception:
                 log.exception("%s: couldn't turn the ports on again after the update", self.camera_id)
-            return
+                return
+            if restarted or time.monotonic() > start + 300:
+                return
+            await asyncio.sleep(20)
         log.error("%s: didn't come back after the update to restore its ports", self.camera_id)

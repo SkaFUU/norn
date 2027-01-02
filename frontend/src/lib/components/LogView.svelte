@@ -2,6 +2,7 @@
 	// Norn's log, newest at the bottom, updating while it is open. Credentials are scrubbed on
 	// the server before any line is kept.
 	import { api, type LogLine } from '../api';
+	import { store } from '../state.svelte';
 	import Download from '@lucide/svelte/icons/download';
 
 	let level = $state('INFO');
@@ -9,9 +10,11 @@
 	let lines = $state<LogLine[]>([]);
 	let file = $state<string | null>(null);
 	let box = $state<HTMLElement>();
+	let restart = $state(0);
 	let follow = $state(true); // keep the newest in view, unless someone scrolled up
 
 	$effect(() => {
+		void restart;
 		const query = { level, text: text.trim() };
 		let after = 0;
 		let stopped = false;
@@ -34,8 +37,13 @@
 		const timer = setInterval(() => {
 			if (!document.hidden) load();
 		}, 3000);
+		// After a restart Norn counts its lines from 1 again: show what it has now.
+		const off = store.on((e) => {
+			if (e.type === 'reconnected') restart++;
+		});
 		return () => {
 			stopped = true;
+			off();
 			clearInterval(timer);
 		};
 	});

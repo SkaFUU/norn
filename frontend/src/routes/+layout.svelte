@@ -157,7 +157,7 @@
 								: 'border-line bg-surface-2'}"
 							title={away.now
 								? away.end
-									? `Away until ${new Date(away.end).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Switch off when you're home.`
+									? `Away until ${new Date(serverTime(away.end, store.info.time.offset_minutes)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Switch off when you're home.`
 									: 'Away: detections record at any time. Switch off when you are home.'
 								: 'Home. Switch on away mode when you leave.'}
 							onclick={toggleAway}

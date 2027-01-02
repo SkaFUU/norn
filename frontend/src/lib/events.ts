@@ -51,6 +51,14 @@ export function groupEvents(clips: Recording[], gap = EVENT_GAP): ClipEvent[] {
 	return groups.map(toEvent).sort((a, b) => b.end - a.end || b.start - a.start);
 }
 
+/** The events by the day they start on, newest day first. (They are sorted by their end, so
+ * around midnight the days of several cameras can alternate.) */
+export function eventsByDay(events: ClipEvent[]): [string, ClipEvent[]][] {
+	const days = new Map<string, ClipEvent[]>();
+	for (const e of events) days.set(e.day, [...(days.get(e.day) ?? []), e]);
+	return [...days].sort((a, b) => (a[0] < b[0] ? 1 : -1));
+}
+
 function toEvent(clips: Recording[]): ClipEvent {
 	const counts = new Map<string, number>();
 	for (const c of clips) counts.set(c.trigger, (counts.get(c.trigger) ?? 0) + 1);
@@ -86,8 +94,10 @@ export function heatMap(clips: Recording[], cameras: string[], now: number, days
 	top.setHours(top.getHours() - (top.getHours() % binHours), 0, 0, 0);
 	const starts = [top.getTime()];
 	for (let i = 1; i < bins; i++) {
-		const d = new Date(starts[0]);
-		d.setHours(d.getHours() - binHours); // on the local clock
+		// The square just before, on the local clock: not "an hour less", which may not exist (2:00
+		// when summer time starts).
+		const d = new Date(starts[0] - 1);
+		d.setHours(d.getHours() - (d.getHours() % binHours), 0, 0, 0);
 		starts.unshift(d.getTime());
 	}
 	const rows = cameras.map((camera) => ({ camera, counts: Array<number>(bins).fill(0) }));

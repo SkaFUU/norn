@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The signed-in user's own account: their password, the devices signed in with it, and the
 	// API tokens for webhooks and scripts. Everything here acts at once.
+	import { copyText } from '../clipboard';
 	import { api, type ApiToken, type Device } from '../api';
 	import { store } from '../state.svelte';
 	import SettingsSection from './SettingsSection.svelte';
@@ -72,8 +73,8 @@
 		}
 	}
 	async function copy(text: string) {
-		await navigator.clipboard?.writeText(text);
-		copied = true;
+		copied = await copyText(text);
+		if (!copied) return store.toast('Not copied: select the token and copy it', 'error');
 		setTimeout(() => (copied = false), 1500);
 	}
 	async function removeToken(t: ApiToken) {

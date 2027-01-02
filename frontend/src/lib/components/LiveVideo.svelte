@@ -38,6 +38,11 @@
 		playing = $bindable(stream)
 	}: Props = $props();
 
+	// By value: a refresh of the camera list replaces the camera's object (when a recording starts,
+	// say), and reruns what reads the props, though the id and the stream are the same.
+	const cameraId = $derived(camera);
+	const firstStream = $derived(stream);
+
 	// With a ladder, a guard picks the stream; without, it is `stream`. The guard lives as long
 	// as the ladder holds the same streams: a refresh of the camera list mustn't reset it.
 	const ladderKey = $derived(ladder?.map((s) => s.id).join(',') ?? '');
@@ -45,10 +50,10 @@
 	let current = $state(untrack(() => stream));
 	$effect(() => {
 		const ids = ladderKey ? ladderKey.split(',') : [];
-		const start = Math.max(0, ids.indexOf(stream));
+		const start = Math.max(0, ids.indexOf(firstStream));
 		untrack(() => {
 			guard = ids.length > 1 ? new QualityGuard(ids, start) : null;
-			current = guard?.stream ?? stream;
+			current = guard?.stream ?? firstStream;
 		});
 	});
 	$effect(() => {
@@ -64,7 +69,7 @@
 	// A new camera or stream: connecting again, with a fresh poster until it plays.
 	$effect(() => {
 		void current;
-		poster = urls.still(camera);
+		poster = urls.still(cameraId);
 		untrack(() => {
 			status = 'connecting';
 			played = false;
@@ -77,7 +82,7 @@
 		el.silent = silent;
 		// MJPEG can't go over WebRTC or MSE; go2rtc sends it as JPEG frames instead.
 		el.mode = currentCodec === 'mjpeg' ? 'mjpeg' : 'webrtc,mse,hls,mjpeg';
-		el.src = urls.stream(camera, current);
+		el.src = urls.stream(cameraId, current);
 	});
 
 	$effect(() => {
